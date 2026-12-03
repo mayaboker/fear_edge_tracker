@@ -25,6 +25,7 @@ class TrackingResult:
     measurement_frame: int | None
     measurement_age: float | None
     position_std: tuple[float, float] | None
+    output_fps: float | None = None
 
 
 class InferenceBackend(Protocol):

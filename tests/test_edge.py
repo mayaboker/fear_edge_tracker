@@ -69,6 +69,16 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual(self.submit(0, seed=SEED).status, "acquiring")
         self.idle()
 
+    def test_output_fps_uses_wall_clock_and_recent_results(self):
+        self.assertIsNone(self.submit(0).output_fps)
+        self.assertIsNone(self.submit(1).output_fps)
+        self.now = .2
+        self.assertAlmostEqual(self.submit(2).output_fps, 10.)
+        for index in range(3, parameters.OUTPUT_FPS_SAMPLE_COUNT + 3):
+            self.now += .05
+            output = self.submit(index).output_fps
+        self.assertAlmostEqual(output, 20.)
+
     def test_delayed_measurement_and_latest_pending_frame(self):
         self.start_seed()
         self.assertEqual(self.submit(1, 1).measurement_frame, 0)

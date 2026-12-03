@@ -47,10 +47,12 @@ def draw_box(image, box, color, thickness=2):
         cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
-def status_line(frame_id, fps, status, reason="", score=None):
+def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None):
     reason = reason.replace("_", " ")
     confidence = f"{score:.3f}" if score is not None and isfinite(score) else "-"
-    return f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}"
+    actual = f"{output_fps:.2f}" if output_fps is not None else "-"
+    return (f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  Output FPS {actual:>6}"
+            f"  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}")
 
 
 def show(image, result, decision, fps, *, tracker_decision=None):
@@ -70,7 +72,7 @@ def show(image, result, decision, fps, *, tracker_decision=None):
         if tracker_frame == result.frame_id:
             score = tracker_decision.get("score")
     draw_box(display, result.box, ESTIMATE_COLOR)
-    label(display, status_line(result.frame_id, fps, result.status, reason, score), (14, 28))
+    label(display, status_line(result.frame_id, fps, result.status, reason, score, output_fps=result.output_fps), (14, 28))
     cv2.imshow(WINDOW, display)
 
 
@@ -141,7 +143,7 @@ def show_debug(image, snapshot, paused, processing, fps):
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
     score = detail.get("score") if engine == "track" else None
-    label(display, status_line(result.frame_id, fps, status, reason, score), (14, 22))
+    label(display, status_line(result.frame_id, fps, status, reason, score, output_fps=result.output_fps), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))

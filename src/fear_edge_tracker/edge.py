@@ -1,4 +1,5 @@
 """Frame publication, selection state, and inference supervision."""
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from math import hypot, isfinite
@@ -44,6 +45,9 @@ class EdgeTracker:
         self._freshness, self._history = freshness_seconds, history_seconds
         self._score, self._appearance, self._gap = tracker_score, appearance, appearance_gap
         self._clock, self._log = clock, log
+        if params.OUTPUT_FPS_SAMPLE_COUNT < 2:
+            raise ValueError("OUTPUT_FPS_SAMPLE_COUNT must be at least two")
+        self._publication_times = deque(maxlen=params.OUTPUT_FPS_SAMPLE_COUNT)
         self._condition = Condition()
         self._closed = self._replace = self._stalled = self._ready = False
         self._last_error = None
@@ -192,7 +196,11 @@ class EdgeTracker:
             if age > self._freshness and self._status in ("tracking", "coasting"):
                 self._lost()
         status = "stalled" if self._stalled else self._status
-        return TrackingResult(frame.id, frame.time, frame.target, box, status, self._measurement, age, sigma)
+        self._publication_times.append(self._clock())
+        elapsed = self._publication_times[-1]-self._publication_times[0]
+        output_fps = (len(self._publication_times)-1)/elapsed if elapsed > 0 else None
+        return TrackingResult(frame.id, frame.time, frame.target, box, status, self._measurement, age, sigma,
+                              output_fps=output_fps)
 
     def _lost(self):
         self._accepted_fear.clear()

@@ -239,6 +239,9 @@ DETECTOR_OUTPUT_SHAPE = (1, 14, 5040)
 # Byte value used for each RGB channel in the detector letterbox padding.
 DETECTOR_PADDING = 114
 
+# Number of recent result publications used to measure wall-clock output FPS. Use at least two.
+OUTPUT_FPS_SAMPLE_COUNT = 16
+
 # Diagnostics buffering.
 # Maximum number of diagnostic records buffered before new records are dropped.
 LOG_QUEUE_CAPACITY = 1024

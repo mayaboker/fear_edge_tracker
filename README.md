@@ -95,7 +95,7 @@ uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --debu
   --seed data/anno/UAV123_10fps/car1_1.txt
 ```
 
-Debug Car1 opens fullscreen and starts paused with the first annotated box already selected. Press **Space** to play. For a different recording, supply a matching seed or omit it to draw a box. Debug mode waits for each frame's inference and pauses on the frame that first enters `lost`. Press **N** to step one frame or **Space** to resume until the next loss episode. The overlay shows the source video FPS. Each returned YOLO detection shows its class ID, confidence, and decision on the searched frame. The terminal reports the failure reason and available gate measurements.
+Debug Car1 opens fullscreen and starts paused with the first annotated box already selected. Press **Space** to play. For a different recording, supply a matching seed or omit it to draw a box. Debug mode waits for each frame's inference and pauses on the frame that first enters `lost`. Press **N** to step one frame or **Space** to resume until the next loss episode. The overlay shows source video FPS and measured output FPS. The output rate uses wall-clock time between recent published results, including time spent waiting or paused between submissions. Each returned YOLO detection shows its class ID, confidence, and decision on the searched frame. The terminal reports the failure reason and available gate measurements.
 
 | Box color | Meaning |
 | --- | --- |
@@ -124,7 +124,7 @@ uv pip install --python .venv-models/bin/python --no-deps --reinstall opencv-pyt
 
 ### Python API
 
-Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, and position uncertainty. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
+Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, position uncertainty, and measured `output_fps` once enough results have been published. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
 
 ## Configuration
 
