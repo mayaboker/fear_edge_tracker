@@ -111,6 +111,8 @@ Debug Car1 opens fullscreen and starts paused with the first annotated box alrea
 
 Run **FEAR Edge Tracker: Debug Car1 RKNN Simulator** from VS Code's **Tasks: Run Task** menu. The task uses the Toolkit2 simulator from `.venv-models`, starts paused on the annotated Car1 target, and prints its JSON Lines log path. It compiles the RK3588 FP16 graphs from `models/onnx` when the worker starts.
 
+For source-paced playback, run **FEAR Edge Tracker: Replay Car1 RKNN Simulator**. Press **Space** to confirm the first-frame YOLO proposal. Replay keeps submitting at the video cadence while simulator inference catches up and prints a separate replay log path.
+
 Prepare the simulator environment after downloading the Toolkit2 wheel under [Installation](#installation).
 
 ```sh

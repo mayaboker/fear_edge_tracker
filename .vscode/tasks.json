@@ -62,6 +62,19 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "FEAR Edge Tracker: Replay Car1 RKNN Simulator",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "log_dir=$(mktemp -d /tmp/fear-edge-car1-rknn-replay.XXXXXXXX) || exit 1; log_path=\"$log_dir/car1.jsonl\"; printf \"Replay log: %s\\n\" \"$log_path\"; exec .venv-models/bin/python examples/video_demo.py data/car1.mp4 --class-id 3 --engine rknn-sim --log \"$log_path\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
     }
   ]
 }
