@@ -1,6 +1,6 @@
 # Anchor low-score YOLO searches on FEAR
 
-Status: Implemented and verified. Implementation commit: Pending.
+Status: Implemented and verified. Implementation commit: ec98045335bce43ad3cb909b02da50f3c09c4392.
 
 Use the below-threshold FEAR box that triggers loss as the first YOLO crop anchor. Estimate velocity from successive overlapping FEAR boxes in stabilized coordinates. Keep the Kalman crop as a fallback and retain normal handoff checks. Show and log the actual crop and signed motion padding. Verify scheduling, fallback, and a Car1 replay.
 

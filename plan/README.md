@@ -12,22 +12,22 @@
 
 - [0006 Fullscreen annotation seed](0006-fullscreen-annotation-seed.md) — Start Debug Car1 with the first annotated target. Implemented and verified. Commit 286218ddfe0f9df0dab4b28dfa5ac1280d543bef.
 
-- [0007 Recovery crop and motion overlay](0007-recovery-crop-and-motion-overlay.md) — Reject partial handoffs and explain crop placement. Implemented and verified. Commit pending.
+- [0007 Recovery crop and motion overlay](0007-recovery-crop-and-motion-overlay.md) — Reject partial handoffs and explain crop placement. Implemented and verified. Commit e99552e7dd15da18e209132cf215c6f3b1423c2a.
 
-- [0008 Optional tracker IoU loss](0008-optional-tracker-iou-loss.md) — Make tracking overlap an optional loss trigger. Implemented and verified. Commit pending.
+- [0008 Optional tracker IoU loss](0008-optional-tracker-iou-loss.md) — Make tracking overlap an optional loss trigger. Implemented and verified. Commit 11c638efa0261056923d8ba15e764a697b913c24.
 
-- [0009 Optional FEAR motion gate](0009-optional-fear-motion-gate.md) — Allow confidence-led FEAR tracking experiments. Implemented and verified. Commit pending.
+- [0009 Optional FEAR motion gate](0009-optional-fear-motion-gate.md) — Allow confidence-led FEAR tracking experiments. Implemented and verified. Commit 11c638efa0261056923d8ba15e764a697b913c24.
 
-- [0010 Replay status label](0010-replay-status-label.md) — Align FPS and place status last. Implemented and verified. Commit pending.
+- [0010 Replay status label](0010-replay-status-label.md) — Align FPS and place status last. Implemented and verified. Commit 11c638efa0261056923d8ba15e764a697b913c24.
 
-- [0011 FEAR confidence recovery hint](0011-fear-confidence-recovery-hint.md) — Guide YOLO with consistent rejected FEAR boxes. Implemented and verified. Commit pending.
+- [0011 FEAR confidence recovery hint](0011-fear-confidence-recovery-hint.md) — Guide YOLO with consistent rejected FEAR boxes. Implemented and verified. Commit ec98045335bce43ad3cb909b02da50f3c09c4392.
 
-- [0012 Replay tracker score](0012-replay-tracker-score.md) — Show frame-matched FEAR confidence in the status line. Implemented and verified. Commit pending.
+- [0012 Replay tracker score](0012-replay-tracker-score.md) — Show frame-matched FEAR confidence in the status line. Implemented and verified. Commit ec98045335bce43ad3cb909b02da50f3c09c4392.
 
-- [0013 Immediate low-confidence recovery](0013-immediate-low-confidence-recovery.md) — Schedule YOLO on the first valid below-threshold FEAR score. Implemented and verified. Commit pending.
+- [0013 Immediate low-confidence recovery](0013-immediate-low-confidence-recovery.md) — Schedule YOLO on the first valid below-threshold FEAR score. Implemented and verified. Commit ec98045335bce43ad3cb909b02da50f3c09c4392.
 
-- [0014 FEAR-anchored YOLO search](0014-fear-anchored-low-score-search.md) — Use the low-score FEAR box and measured motion for the first crop. Implemented and verified. Commit pending.
+- [0014 FEAR-anchored YOLO search](0014-fear-anchored-low-score-search.md) — Use the low-score FEAR box and measured motion for the first crop. Implemented and verified. Commit ec98045335bce43ad3cb909b02da50f3c09c4392.
 
-- [0015 Kalman center tuning](0015-kalman-center-tuning.md) — Follow reliable center measurements more closely. Implemented and verified. Commit pending.
+- [0015 Kalman center tuning](0015-kalman-center-tuning.md) — Follow reliable center measurements more closely. Implemented and verified. Commit dfbac61644da8454819060f58027cca80c82be99.
 
-- [0016 YOLO crop scale](0016-yolo-crop-scale.md) — Increase minimum recovery crop to 4×. Implemented and verified. Commit pending.
+- [0016 YOLO crop scale](0016-yolo-crop-scale.md) — Increase minimum recovery crop to 4×. Implemented and verified. Commit dfbac61644da8454819060f58027cca80c82be99.

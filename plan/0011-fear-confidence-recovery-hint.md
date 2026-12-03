@@ -1,6 +1,6 @@
 # Use consistent rejected FEAR boxes as a recovery hint
 
-Status: Implemented and verified. Implementation commit: Pending.
+Status: Implemented and verified. Implementation commit: ec98045335bce43ad3cb909b02da50f3c09c4392.
 
 Keep the tracker confidence threshold. Collect consecutive plausible low-confidence FEAR observations as search evidence without correcting Kalman. Require appearance, overlap, and direction agreement. Try one wider capped hint crop after the regular YOLO attempts miss. Keep detector identity checks and verify the frame 312–313 transition on Car1.
 

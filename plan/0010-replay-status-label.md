@@ -1,6 +1,6 @@
 # Align the replay status label
 
-Status: Implemented and verified. Implementation commit: Pending.
+Status: Implemented and verified. Implementation commit: 11c638efa0261056923d8ba15e764a697b913c24.
 
 Share one status-line format between replay modes, with a padded source FPS field, a fixed-width reason field, and status at the end. Verify the text layout for both operating modes and run the tracker tests.
 

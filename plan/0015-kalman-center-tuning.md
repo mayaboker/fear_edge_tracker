@@ -1,6 +1,6 @@
 # Tune Kalman center response
 
-Status: Implemented and verified. Implementation commit: Pending.
+Status: Implemented and verified. Implementation commit: dfbac61644da8454819060f58027cca80c82be99.
 
 Use four square pixels of center measurement variance on each axis and 6400 for the horizontal and vertical process acceleration variance. Preserve size tuning and compare Car1 with the previous values on the actual FEAR and YOLO pipeline. Run the tracker tests.
 
