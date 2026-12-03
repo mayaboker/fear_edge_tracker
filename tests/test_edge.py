@@ -24,9 +24,11 @@ class FakeModels:
         if mode in (7, 8):
             x, y, w, h = prediction
             return (x+int(mode)-5, y, w, h), .85
-        if mode in (4, 5):
+        if mode == 5:
             x, y, w, h = prediction
-            return (x + (2.8 if mode == 4 else .75*w), y, w, h), .99
+            return (x+.75*w, y, w, h), .99
+        if mode == 11:
+            return None, .99
         return prediction, .99
 
     def detect(self, image):
@@ -46,11 +48,9 @@ class FakeModels:
 
 class EdgeTests(unittest.TestCase):
     def setUp(self):
-        # Keep the replay's editable gate settings independent of these test scenarios.
-        for name in ("ENABLE_TRACKER_IOU_LOSS", "ENABLE_FEAR_MOTION_GATE", "LOW_FEAR_SCORE_TRIGGERS_YOLO"):
-            setting = patch.object(parameters, name, True)
-            setting.start()
-            self.addCleanup(setting.stop)
+        setting = patch.object(parameters, "LOW_FEAR_SCORE_TRIGGERS_YOLO", True)
+        setting.start()
+        self.addCleanup(setting.stop)
         self.now = 0.
         self.edge = EdgeTracker(FakeModels, tracker_score=.90, clock=lambda: self.now)
         self.addCleanup(self.edge.close)
@@ -78,7 +78,7 @@ class EdgeTests(unittest.TestCase):
 
     def test_recovery_requires_two_fresh_confirmations(self):
         self.start_seed()
-        self.submit(1, 2)
+        self.submit(1, 3)
         self.idle()
         self.assertEqual(self.submit(2).status, "lost")
         self.idle()
@@ -109,13 +109,13 @@ class EdgeTests(unittest.TestCase):
 
     def test_debug_reports_exact_loss_and_detector_handoff(self):
         self.start_seed()
-        frame = self.submit(1, 2, debug=True)
+        frame = self.submit(1, 3, debug=True)
         self.idle()
         snapshot = self.edge.debug_snapshot(frame, 2/30)
         self.assertEqual(frame.status, "tracking")
         self.assertEqual(snapshot["result"].status, "lost")
-        self.assertEqual(snapshot["loss"]["reason"], "tracker_prediction_iou_low")
-        self.assertLess(snapshot["decision"]["prediction_iou"], snapshot["decision"]["iou_threshold"])
+        self.assertEqual(snapshot["loss"]["reason"], "low_confidence")
+        self.assertLess(snapshot["decision"]["score"], snapshot["decision"]["score_threshold"])
         self.assertEqual(snapshot["next_operation"], "detect")
         self.assertTrue(snapshot["previews"])
         next_frame = self.submit(2, debug=True)
@@ -130,67 +130,38 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual(outcome["search_crops"][0]["box"], snapshot["previews"][0])
         self.assertEqual(outcome["candidates"][0]["reason"], "selected")
 
-    def test_borderline_iou_coasts_then_recovers(self):
+    def test_tracking_accepts_confident_fear_without_geometry_gates(self):
         self.start_seed()
-        sample = self.submit(1, 4, debug=True)
+        frame = self.submit(1, 2, debug=True)
         self.idle()
-        snapshot = self.edge.debug_snapshot(sample, 2/30)
-        self.assertEqual(snapshot["result"].status, "coasting")
-        self.assertEqual(snapshot["decision"]["reason"], "borderline_prediction_iou")
-        sample = self.submit(2, debug=True)
+        snapshot = self.edge.debug_snapshot(frame, 2/30)
+        self.assertEqual(snapshot["result"].status, "tracking")
+        self.assertEqual(snapshot["decision"]["decision"], "accepted")
+        self.assertEqual(snapshot["decision"]["prediction_iou"], 0.)
+        self.assertGreater(snapshot["decision"]["motion_distance"], parameters.MOTION_GATE)
+        frame = self.submit(2, 3, debug=True)
         self.idle()
-        self.assertEqual(self.edge.debug_snapshot(sample, 3/30)["result"].status, "tracking")
-
-    def test_disabled_tracking_iou_loss_still_uses_motion_gate(self):
-        with (patch.object(parameters, "ENABLE_TRACKER_IOU_LOSS", False),
-              patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", True)):
-            self.start_seed()
-            sample = self.submit(1, 5, debug=True)
-            self.idle()
-            snapshot = self.edge.debug_snapshot(sample, 2/30)
-            self.assertEqual(snapshot["result"].status, "tracking")
-            self.assertEqual(snapshot["decision"]["decision"], "accepted")
-            self.assertLess(snapshot["decision"]["prediction_iou"], parameters.COAST_MIN_PREDICTION_IOU)
-            self.assertFalse(snapshot["decision"]["tracker_iou_loss_enabled"])
-            sample = self.submit(2, 2, debug=True)
-            self.idle()
-            snapshot = self.edge.debug_snapshot(sample, 3/30)
-            self.assertEqual(snapshot["result"].status, "coasting")
-            self.assertEqual(snapshot["decision"]["decision"], "motion_gate_failed")
-
-    def test_disabled_fear_motion_gate_still_requires_confidence(self):
-        with (patch.object(parameters, "ENABLE_TRACKER_IOU_LOSS", False),
-              patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", False)):
-            self.start_seed()
-            frame = self.submit(1, 2, debug=True)
-            self.idle()
-            snapshot = self.edge.debug_snapshot(frame, 2/30)
-            self.assertEqual(snapshot["result"].status, "tracking")
-            self.assertEqual(snapshot["decision"]["decision"], "accepted")
-            self.assertGreater(snapshot["decision"]["motion_distance"], parameters.MOTION_GATE)
-            self.assertFalse(snapshot["decision"]["fear_motion_gate_enabled"])
-            frame = self.submit(2, 3, debug=True)
-            self.idle()
-            snapshot = self.edge.debug_snapshot(frame, 3/30)
-            self.assertEqual(snapshot["result"].status, "lost")
-            self.assertEqual(snapshot["decision"]["reason"], "low_confidence")
-            self.assertEqual(snapshot["next_operation"], "detect")
+        snapshot = self.edge.debug_snapshot(frame, 3/30)
+        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertEqual(snapshot["decision"]["reason"], "low_confidence")
+        self.assertEqual(snapshot["next_operation"], "detect")
 
     def test_recovery_retries_clipped_candidate_and_checks_confirmation_overlap(self):
         self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=320)
         self.idle()
-        self.submit(1, 2, size=320)
+        self.submit(1, 11, size=320)
         self.idle()
-        self.submit(2, 6, size=320)
+        self.assertEqual(self.submit(2, 11, size=320).status, "coasting")
+        self.idle()
+        self.assertEqual(self.submit(3, 6, size=320).status, "lost")
         self.idle()
         decision = self.edge.last_decision
         self.assertEqual([crop["mode"] for crop in decision["search_crops"]], ["primary", "expanded"])
         self.assertEqual(decision["candidates"][0]["reason"], "clipped_candidate")
         self.assertEqual(decision["decision"], "detector_correction")
-        with patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", False):
-            self.submit(3, 5, size=320)
-            self.idle()
-            self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
+        self.submit(4, 5, size=320)
+        self.idle()
+        self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
 
     def test_two_weak_fear_boxes_guide_yolo_without_correcting_kalman(self):
         self.submit(0, seed=SEED, size=256)

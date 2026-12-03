@@ -15,8 +15,7 @@ class Job:
     reference: object
     template_id: int | None
     trusted_id: int | None
-    hint: object
-    weak_hint: bool = False
+    weak_hint: object
     fear_search: object = None
 
 
@@ -36,15 +35,15 @@ def recovery_regions(job, *, include_retry=False):
         modes.insert(0, ("fear_low_score", anchor, (0., 0.) if measured_velocity is None else measured_velocity))
     if include_retry:
         modes.append(("expanded", box, velocity))
-    if job.hint is not None:
-        modes.append(("weak_fear_hint" if job.weak_hint else "hint", job.hint, (0., 0.)))
+    if job.weak_hint is not None:
+        modes.append(("weak_fear_hint", job.weak_hint, (0., 0.)))
     regions = []
     for mode, anchor, direction in modes:
         crop, motion = recovery_geometry(anchor, sigma, direction, job.reference, width, height,
-                                         hint=mode == "hint", retry=mode == "expanded",
+                                         retry=mode == "expanded",
                                          weak_hint=mode == "weak_fear_hint")
         if crop is not None:
-            regions.append(dict(box=crop, fallback=mode in ("fear_low_score", "hint", "weak_fear_hint"),
+            regions.append(dict(box=crop, fallback=mode in ("fear_low_score", "weak_fear_hint"),
                                 mode=mode, motion=motion, velocity_px_per_s=tuple(map(float, direction))))
     return regions
 
@@ -92,7 +91,7 @@ def detect(backend, job, templates, appearance, gap):
             crop = region["box"]
             if crop == attempted[-1]["box"]:
                 continue
-        if mode in ("hint", "weak_fear_hint") and any(crop == tried["box"] for tried in attempted):
+        if mode == "weak_fear_hint" and any(crop == tried["box"] for tried in attempted):
             continue
         attempted.append(region)
         x, y, w, h = crop

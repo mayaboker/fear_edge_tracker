@@ -4,7 +4,7 @@
 # Maximum measurement age in capture seconds before loss or a recovery confirmation is rejected.
 FRESHNESS_SECONDS = .40
 
-# Maximum age in capture seconds for a delayed inference result or recovery hint. Keep at least
+# Maximum age in capture seconds for a delayed inference result. Keep at least
 # as large as FRESHNESS_SECONDS.
 HISTORY_SECONDS = 1.
 
@@ -24,17 +24,6 @@ FEAR_SEARCH_MOTION_MAX_GAP_SECONDS = .25
 
 # Minimum IoU between consecutive stabilized FEAR boxes before using their center displacement as velocity.
 FEAR_SEARCH_MOTION_MIN_IOU = .20
-
-# Set False to skip tracker–prediction IoU as a coasting or loss trigger during normal tracking.
-# Recovery confirmations still use RECOVERY_CONFIRMATION_IOU.
-ENABLE_TRACKER_IOU_LOSS = False
-
-# Minimum intersection-over-union in [0, 1] between the FEAR candidate and Kalman prediction
-# during tracking or coasting.
-MIN_PREDICTION_IOU = .50
-
-# Lower bound of the IoU band where passing the motion gate permits one coasting frame.
-COAST_MIN_PREDICTION_IOU = .45
 
 # Minimum overlap with the projected estimate for each FEAR recovery confirmation.
 RECOVERY_CONFIRMATION_IOU = .25
@@ -79,9 +68,6 @@ RECOVERY_MIN_AREA_RATIO = .15
 # can occupy.
 RECOVERY_FRAME_FRACTION = .35
 
-# Width and height multiplier for the fallback crop around a recent rejected FEAR box.
-RECOVERY_HINT_SCALE = 1.5
-
 # Minimum FEAR confidence for a rejected box to serve as search evidence below TRACKER_SCORE.
 RECOVERY_WEAK_HINT_SCORE = .75
 
@@ -124,13 +110,8 @@ RECOVERY_EDGE_MIN_DIMENSION_RATIO = .60
 # Fraction of extra directional crop space placed behind the target. The remainder goes ahead.
 RECOVERY_TRAILING_FRACTION = .30
 
-# Kalman noise for center, area, aspect ratio, and their tracked velocities.
-# Set True to reject FEAR measurements whose motion distance exceeds MOTION_GATE.
-# With this off, distance is still logged and YOLO's confidence fallback still checks it.
-ENABLE_FEAR_MOTION_GATE = False
-
-# Maximum squared Mahalanobis distance across center, box area, and aspect ratio for a motion-
-# consistent measurement.
+# Kalman noise and YOLO motion consistency.
+# Maximum squared Mahalanobis distance for the motion-checked YOLO confidence fallback.
 MOTION_GATE = 13.28
 
 # Process-noise variances for horizontal, vertical, and area acceleration. The area term scales

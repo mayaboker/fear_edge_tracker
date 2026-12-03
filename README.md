@@ -117,9 +117,7 @@ Edit [`fear_edge_tracker/parameters.py`](src/fear_edge_tracker/parameters.py) be
 
 The Kalman center defaults use measurement variance of 4 px² per axis and process acceleration variance of 6400 per axis. These settings let accepted FEAR boxes pull the estimate toward a turn faster.
 
-Set `ENABLE_TRACKER_IOU_LOSS = False` to evaluate normal tracking without IoU-triggered coasting or loss. Confidence and freshness still apply, and recovery confirmations still use their own overlap threshold.
-
-`ENABLE_FEAR_MOTION_GATE = False` skips the motion rejection for FEAR measurements while retaining the distance in diagnostics. Set it to `True` to restore that rejection. The tracker confidence threshold and the separate tracking IoU switch still apply. YOLO's confidence-only handoff still requires motion consistency.
+Normal FEAR tracking uses confidence and measurement freshness. Tracker–prediction IoU and motion distance are available in diagnostics. FEAR recovery confirmations still use an overlap threshold, and YOLO's confidence-only handoff still requires motion consistency.
 
 With `LOW_FEAR_SCORE_TRIGGERS_YOLO = True`, one valid FEAR box scored below `TRACKER_SCORE` triggers loss and schedules YOLO on the next eligible frame. The first crop uses that FEAR box and the center velocity measured from two recent overlapping FEAR boxes. If velocity is unavailable, the FEAR crop uses symmetric padding. The regular Kalman crop can run if the FEAR crop misses. Set this parameter to `False` to wait for the usual rejection count.
 
