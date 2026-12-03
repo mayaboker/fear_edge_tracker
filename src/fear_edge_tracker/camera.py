@@ -3,14 +3,12 @@ from threading import Condition, Thread
 import cv2
 import numpy as np
 
-MAX_RATE = 12
-MAX_GAP = .250
-MAX_WIDTH = 320
+from . import parameters as params
 
 
 def sample(image, box):
     height, width = image.shape[:2]
-    scale = min(1., MAX_WIDTH/width)
+    scale = min(1., params.CAMERA_MAX_WIDTH/width)
     gray = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY),
                       (max(1, round(width*scale)), max(1, round(height*scale))))
     mask = np.full(gray.shape, 255, dtype=np.uint8)
@@ -26,7 +24,8 @@ def fit(previous, current):
     new, new_mask, _ = current
     if new.shape != gray.shape:
         return None, 0
-    points = cv2.goodFeaturesToTrack(gray, 80, .01, 5, mask=mask)
+    points = cv2.goodFeaturesToTrack(gray, params.CAMERA_MAX_FEATURES, params.CAMERA_FEATURE_QUALITY,
+                                     params.CAMERA_FEATURE_SPACING, mask=mask)
     if points is None:
         return None, 0
     tracked, status, _ = cv2.calcOpticalFlowPyrLK(gray, new, points, None)
@@ -38,11 +37,11 @@ def fit(previous, current):
     xy = new.astype(int)
     outside = new_mask[xy[:, 1], xy[:, 0]] != 0
     old, new = old[outside], new[outside]
-    if len(old) < 12:
+    if len(old) < params.CAMERA_MIN_INLIERS:
         return None, 0
     affine, inliers = cv2.estimateAffinePartial2D(old, new, method=cv2.RANSAC)
     count = int(inliers.sum()) if inliers is not None else 0
-    if affine is None or count < max(12, len(old)*.5):
+    if affine is None or count < max(params.CAMERA_MIN_INLIERS, len(old)*params.CAMERA_MIN_INLIER_FRACTION):
         return None, count
     rotation = affine[:, :2]
     magnitude = np.linalg.norm(rotation[:, 0])
@@ -93,11 +92,11 @@ class CameraMotion:
             if generation != current_generation:
                 generation, previous = current_generation, None
             dt = frame.time-capture
-            if previous is not None and dt < 1/MAX_RATE:
+            if previous is not None and dt < 1/params.CAMERA_MAX_RATE_HZ:
                 continue
             image = sample(frame.image, box)
             try:
-                transform, count = fit(previous, image) if previous is not None and dt <= MAX_GAP else (None, 0)
+                transform, count = fit(previous, image) if previous is not None and dt <= params.CAMERA_MAX_GAP_SECONDS else (None, 0)
             except cv2.error as error:
                 transform, count = None, 0
                 self._emit("camera_motion_error", frame_id=frame.id, error=str(error))

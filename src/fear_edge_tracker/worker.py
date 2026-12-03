@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import time
 import numpy as np
+from . import parameters as params
 from .motion import map_box, recovery_crop
 
 
@@ -54,7 +55,9 @@ def detect(backend, job, templates, appearance, gap):
             if detection.class_id != frame.class_id:
                 record["reason"] = "class_mismatch"
                 continue
-            if not (.25 <= dw/rw <= 4 and .25 <= dh/rh <= 4 and dw*dh >= .15*rw*rh):
+            limit = params.RECOVERY_MAX_SIZE_RATIO
+            if not (1/limit <= dw/rw <= limit and 1/limit <= dh/rh <= limit
+                    and dw*dh >= params.RECOVERY_MIN_AREA_RATIO*rw*rh):
                 record["reason"] = "size_gate_failed"
                 continue
             features = backend.template(frame.image, candidate)
@@ -69,13 +72,13 @@ def detect(backend, job, templates, appearance, gap):
             score, _, _, candidate, features, record = verified[0]
             record["reason"] = "selected"
             templates[job.id] = features
-            return dict(info, box=candidate, appearance=score, template=True, reset=fallback)
+            return dict(info, box=candidate, appearance=score, template=True, reset=True)
         if len(verified) > 1:
             for item in verified:
                 item[-1]["reason"] = "ambiguous_appearance"
         if not verified and not fallback:
             matches = [item for item in eligible if item[1]]
-            if len(matches) == 1 and matches[0][2] >= .70:
+            if len(matches) == 1 and matches[0][2] >= params.CONFIDENCE_FALLBACK_SCORE:
                 matches[0][-1]["reason"] = "selected_confidence_fallback"
                 return dict(info, box=matches[0][3], template=False, reset=False)
     return dict(box=None, candidates=diagnostics, search_crop=crops[-1][1], search_crops=attempted)

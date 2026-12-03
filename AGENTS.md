@@ -26,6 +26,12 @@ Prefer simple composition and small contracts. Introduce abstractions only when 
 - Group all module-level constants at the top of the module, immediately after the imports and before classes or functions. Keep constants out of function bodies and avoid scattering them throughout the module.
 
 
+## Library parameters
+
+- Define shared pipeline settings and defaults in `src/fear_edge_tracker/parameters.py`. Read them from that module where they are used.
+- Put a usage comment directly above every parameter. Explain what it controls, its units or accepted values where applicable, and any dependency on other settings or exported model artifacts.
+- Use the parameters module for new pipeline controls. Add a CLI option only when explicitly requested.
+
 ## Libraries and tooling
 
 - Every field in a YAML configuration file must have an adjacent comment explaining its meaning and how to use it. Include units, accepted values or ranges, and default or omission behavior where applicable. Keep these comments current whenever configuration fields change.

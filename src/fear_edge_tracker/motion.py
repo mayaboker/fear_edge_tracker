@@ -2,9 +2,9 @@
 from dataclasses import dataclass
 import numpy as np
 
+from . import parameters as params
+
 Box = tuple[float, float, float, float]
-PROCESS = np.diag([400., 400., 2.])
-MOTION_GATE = 13.28
 
 
 def observation(box):
@@ -45,10 +45,10 @@ class Estimate:
     def seed(cls, time, box):
         z = observation(box)
         scale = np.array([1., 1., z[2], z[3]])
-        noise = np.diag([16., 16., .08, .08] * scale**2)
+        noise = np.diag(params.MEASUREMENT_VARIANCE * scale**2)
         covariance = np.zeros((7, 7))
         covariance[:4, :4] = noise
-        covariance[4:, 4:] = np.diag([2500., 2500., 2*z[2]**2])
+        covariance[4:, 4:] = np.diag(params.INITIAL_VELOCITY_VARIANCE * np.array([1., 1., z[2]**2]))
         return cls(time, np.r_[z, 0., 0., 0.], covariance, noise)
 
     def predict(self, time):
@@ -56,8 +56,8 @@ class Estimate:
         transition = np.eye(7)
         transition[:3, 4:] = np.eye(3)*dt
         acceleration = np.vstack((np.eye(3)*dt**2/2, np.zeros((1, 3)), np.eye(3)*dt))
-        process = PROCESS.copy()
-        process[2, 2] *= self.noise[2, 2]/.08
+        process = np.diag(params.PROCESS_ACCELERATION_VARIANCE)
+        process[2, 2] *= self.noise[2, 2]/params.MEASUREMENT_VARIANCE[2]
         covariance = transition @ self.covariance @ transition.T + acceleration @ process @ acceleration.T
         covariance[3, 3] += self.noise[3, 3]*dt
         state = transition @ self.state
@@ -81,7 +81,7 @@ class Estimate:
         return float(residual @ np.linalg.solve(self.covariance[:4, :4]+self.noise, residual))
 
     def accepts(self, box):
-        return self.distance_squared(box) <= MOTION_GATE
+        return self.distance_squared(box) <= params.MOTION_GATE
 
     def correct(self, box):
         gain = np.linalg.solve(self.covariance[:4, :4]+self.noise, self.covariance[:4, :]).T
@@ -96,15 +96,15 @@ class Estimate:
 def recovery_crop(box, sigma, velocity, reference, width, height, hint=False):
     bounds = []
     for start, size, std, speed, ref, edge in zip(box[:2], box[2:], sigma, velocity, reference[2:], (width, height)):
-        cap = max(1, int(edge*.35))
+        cap = max(1, int(edge*params.RECOVERY_FRAME_FRACTION))
         if hint:
-            total = min(cap, size*1.5)
+            total = min(cap, size*params.RECOVERY_HINT_SCALE)
             left = start+(size-total)/2
         else:
-            base = min(cap, size+6*std)
-            lead = min(cap-base, abs(speed)*.25, size*2)
-            total = min(cap, max(base+lead, 2*ref))
-            behind = .7 if speed < 0 else .3
+            base = min(cap, size+2*params.RECOVERY_SIGMA_MARGIN*std)
+            lead = min(cap-base, abs(speed)*params.RECOVERY_LOOKAHEAD_SECONDS, size*params.RECOVERY_MAX_LEAD_SCALE)
+            total = min(cap, max(base+lead, params.RECOVERY_MIN_CROP_SCALE*ref))
+            behind = 1-params.RECOVERY_TRAILING_FRACTION if speed < 0 else params.RECOVERY_TRAILING_FRACTION
             left = start-(total-size-lead)/2-lead*behind
         bounds.append((max(0, min(edge, int(np.floor(left)))),
                        max(0, min(edge, min(int(np.floor(left))+cap, int(np.ceil(left+total)))))))

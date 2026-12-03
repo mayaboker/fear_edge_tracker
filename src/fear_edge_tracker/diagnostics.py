@@ -5,13 +5,13 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
-LOG_QUEUE_CAPACITY = 1024
+from . import parameters as params
 
 
 class EdgeLog:
     def __init__(self, path):
         self._stream = open(path, "x", encoding="utf-8")
-        self._queue = Queue(LOG_QUEUE_CAPACITY)
+        self._queue = Queue(params.LOG_QUEUE_CAPACITY)
         self._stop = Event()
         self._lock = Lock()
         self._sequence = self._dropped = 0
@@ -42,7 +42,7 @@ class EdgeLog:
             with self._stream:
                 while not self._stop.is_set() or not self._queue.empty():
                     try:
-                        record = self._queue.get(timeout=.05)
+                        record = self._queue.get(timeout=params.LOG_POLL_SECONDS)
                     except Empty:
                         continue
                     self._stream.write(json.dumps(record, allow_nan=False)+"\n")

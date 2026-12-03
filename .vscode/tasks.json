@@ -25,7 +25,7 @@
       "command": "bash",
       "args": [
         "-c",
-        "log_dir=$(mktemp -d /tmp/fear-edge-car1.XXXXXXXX) || exit 1; log_path=\"$log_dir/car1.jsonl\"; printf \"Debug log: %s\\n\" \"$log_path\"; exec uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --debug --log \"$log_path\""
+        "log_dir=$(mktemp -d /tmp/fear-edge-car1.XXXXXXXX) || exit 1; log_path=\"$log_dir/car1.jsonl\"; printf \"Debug log: %s\\n\" \"$log_path\"; exec uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --debug --seed data/anno/UAV123_10fps/car1_1.txt --log \"$log_path\""
       ],
       "options": {
         "cwd": "${workspaceFolder}"

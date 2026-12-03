@@ -9,7 +9,7 @@ import click
 import cv2
 from loguru import logger
 
-from fear_edge_tracker import Detection, EdgeLog, EdgeTracker
+from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, parameters
 from fear_edge_tracker.models import ModelFactory
 
 WINDOW = "FEAR Edge Tracker"
@@ -27,11 +27,12 @@ class CliParser:
         @click.command()
         @click.argument("video", type=click.Path(exists=True, path_type=Path))
         @click.option("--models", type=click.Path(path_type=Path))
-        @click.option("--engine", type=click.Choice(["onnx", "rknn"]), default="onnx")
-        @click.option("--class-id", type=click.IntRange(0, 9), default=3)
-        @click.option("--seed", "seed_path", type=click.Path(exists=True, path_type=Path))
+        @click.option("--engine", type=click.Choice(["onnx", "rknn"]), default=parameters.DEFAULT_ENGINE)
+        @click.option("--class-id", type=click.IntRange(0, parameters.DETECTOR_CLASS_COUNT-1), default=3)
+        @click.option("--seed", "seed_path", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+                      help="JSON seed or comma-separated text annotation starting at frame zero.")
         @click.option("--log", "log_path", type=click.Path(path_type=Path))
-        @click.option("--camera-compensation", is_flag=True)
+        @click.option("--camera-compensation", is_flag=True, default=parameters.CAMERA_COMPENSATION)
         @click.option("--debug", is_flag=True, help="Pause on the exact frame that loses tracking.")
         def parse(**options):
             return options
@@ -39,28 +40,43 @@ class CliParser:
         return parse
 
 
-def draw_box(image, box, color):
+def draw_box(image, box, color, thickness=2):
     if box is not None and len(box) == 4 and all(isfinite(value) for value in box):
         x, y, w, h = map(round, box)
-        cv2.rectangle(image, (x, y), (x+w, y+h), color, 2)
+        cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
-def show(image, result, decision):
+def show(image, result, decision, fps):
     display = image.copy()
-    draw_box(display, result.box, (0, 0, 255))
-    label = f"{result.frame_id}  {result.status}"
-    if decision is not None and decision["frame_id"] == result.frame_id:
-        color = (0, 165, 255) if decision["engine"] == "track" else (0, 255, 255)
-        draw_box(display, decision.get("box"), color)
-        draw_box(display, decision.get("search_crop"), (255, 0, 255))
-        label += f"  {decision['decision']}"
-    cv2.putText(display, label, (14, 28), cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2)
+    text = f"Frame {result.frame_id}  {result.status}  Source {fps:g} FPS"
+    if decision is not None and (decision["target_id"], decision["frame_id"]) == (result.target_id, result.frame_id):
+        if decision["engine"] == "detect":
+            draw_detections(display, decision)
+        else:
+            draw_box(display, decision.get("box"), FEAR_COLOR)
+        text += f"  {decision['decision']}"
+    draw_box(display, result.box, ESTIMATE_COLOR)
+    label(display, text, (14, 28))
     cv2.imshow(WINDOW, display)
 
 
 def label(image, text, position, color=(255, 255, 255)):
     cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0), 3)
     cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, .5, color, 1)
+
+
+def draw_detections(image, decision):
+    for crop in decision.get("search_crops", ()):
+        draw_box(image, crop["box"], YOLO_COLOR)
+    # Draw the selected candidate last when class hypotheses overlap.
+    candidates = sorted(decision.get("candidates", ()), key=lambda item: item["reason"].startswith("selected"))
+    for item in candidates:
+        selected = item["reason"].startswith("selected")
+        color = HANDOFF_COLOR if selected else REJECTED_COLOR
+        box = item["box"]
+        draw_box(image, box, color, thickness=4 if selected else 2)
+        caption = f"Class {item['class_id']}  {item['score']:.2f}  {item['reason'].replace('_', ' ')}"
+        label(image, caption, (round(box[0]), max(14, round(box[1])-4)), color)
 
 
 def dashed_box(image, box, color):
@@ -75,7 +91,7 @@ def dashed_box(image, box, color):
             cv2.line(image, (edge_x, y+offset), (edge_x, bottom), color, 2)
 
 
-def show_debug(image, snapshot, paused, processing):
+def show_debug(image, snapshot, paused, processing, fps):
     display = image.copy()
     result = snapshot["result"]
     detail = snapshot["decision"] or {}
@@ -83,18 +99,8 @@ def show_debug(image, snapshot, paused, processing):
     engine = detail.get("engine")
     if engine == "track":
         draw_box(display, detail.get("box"), FEAR_COLOR)
-    crops = detail.get("search_crops", ())
-    for crop in crops:
-        draw_box(display, crop["box"], YOLO_COLOR)
-    for item in detail.get("candidates", ()):
-        if item["class_id"] != snapshot["class_id"] or item["reason"].startswith("selected"):
-            continue
-        box = item["box"]
-        draw_box(display, box, REJECTED_COLOR)
-        label(display, f"{item['score']:.2f} {item['reason']}",
-              (round(box[0]), max(14, round(box[1])-4)), REJECTED_COLOR)
     if engine == "detect":
-        draw_box(display, detail.get("box"), HANDOFF_COLOR)
+        draw_detections(display, detail)
     previewing = paused and not processing and result.status == "lost"
     if previewing:
         for box in snapshot["previews"]:
@@ -103,7 +109,7 @@ def show_debug(image, snapshot, paused, processing):
     draw_box(display, result.box, ESTIMATE_COLOR)
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
-    label(display, f"Frame {result.frame_id}  {status}  {reason.replace('_', ' ')}", (14, 22))
+    label(display, f"Frame {result.frame_id}  {status}  Source {fps:g} FPS  {reason.replace('_', ' ')}", (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR)))
@@ -137,6 +143,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
     result = None
     processing = False
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     while True:
         if not processing and (result is None or not paused or step or reseed):
             ok, image = capture.read()
@@ -166,7 +173,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
                 paused, armed = True, False
                 if log:
                     log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")
-        show_debug(image, snapshot, paused, processing)
+        show_debug(image, snapshot, paused, processing, fps)
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
@@ -229,7 +236,7 @@ def replay(capture, tracker, class_id, saved_seed, log):
             if not tracker.wait_ready(12):
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
             paused, reseed = True, True
-        show(image, result, tracker.last_decision)
+        show(image, result, tracker.last_decision, fps)
         delay = 30 if paused else max(1, round((1/fps-(monotonic()-start))*1000))
         key = cv2.waitKey(delay) & 255
         if key in (ord("q"), 27):
@@ -249,6 +256,21 @@ def replay(capture, tracker, class_id, saved_seed, log):
             reseed = True
 
 
+def load_seed(path, class_id):
+    if path is None:
+        return None
+    try:
+        if path.suffix.lower() == ".txt":
+            with path.open(encoding="utf-8") as annotations:
+                box = tuple(float(value) for value in annotations.readline().split(","))
+            if len(box) != 4 or not all(isfinite(value) for value in box) or min(box[2:]) <= 0:
+                raise ValueError("expected x,y,width,height with positive dimensions on the first line")
+            return dict(frame_id=0, box=box, class_id=class_id)
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise click.ClickException(f"Could not read seed {path}: {error}") from error
+
+
 def main():
     options = CliParser.command()(standalone_mode=False)
     if not isinstance(options, dict):
@@ -265,8 +287,7 @@ def main():
                                                       camera_compensation=options["camera_compensation"]))
             if not tracker.wait_ready(12):
                 raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
-            seed_path = options["seed_path"]
-            saved_seed = json.loads(seed_path.read_text()) if seed_path else None
+            saved_seed = load_seed(options["seed_path"], options["class_id"])
             run_replay = replay_debug if options["debug"] else replay
             run_replay(capture, tracker, options["class_id"], saved_seed, log)
     finally:

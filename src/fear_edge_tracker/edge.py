@@ -7,17 +7,10 @@ from threading import Condition, Thread
 from time import monotonic
 import numpy as np
 
-from .motion import MOTION_GATE, Estimate, clip, iou, map_box
+from . import parameters as params
+from .motion import Estimate, clip, iou, map_box
 from .types import Detection, InferenceBackend, TrackingResult
 from .worker import Job, recovery_regions, run_worker
-
-FRESHNESS_SECONDS = .40
-HISTORY_SECONDS = 1.
-STALL_SECONDS = 10.
-MIN_PREDICTION_IOU = .50
-MAX_REJECTIONS = 2
-CONFIRMATIONS = 2
-
 
 @dataclass
 class Frame:
@@ -33,9 +26,10 @@ class Frame:
 
 
 class EdgeTracker:
-    def __init__(self, inference_factory: Callable[[], InferenceBackend], *, freshness_seconds=FRESHNESS_SECONDS,
-                 history_seconds=HISTORY_SECONDS, tracker_score=.90, appearance=.40,
-                 appearance_gap=.10, camera_compensation=False, log=None, clock=monotonic):
+    def __init__(self, inference_factory: Callable[[], InferenceBackend], *, freshness_seconds=params.FRESHNESS_SECONDS,
+                 history_seconds=params.HISTORY_SECONDS, tracker_score=params.TRACKER_SCORE,
+                 appearance=params.APPEARANCE_THRESHOLD,
+                 appearance_gap=params.APPEARANCE_GAP, camera_compensation=params.CAMERA_COMPENSATION, log=None, clock=monotonic):
         if not isfinite(history_seconds) or not 0 < freshness_seconds <= history_seconds:
             raise ValueError("Require 0 < freshness_seconds <= history_seconds < infinity")
         if not all(isfinite(value) for value in (tracker_score, appearance, appearance_gap)) or not (
@@ -59,7 +53,7 @@ class EdgeTracker:
         self._reset()
         self._emit("pipeline_started", freshness_seconds=self._freshness, history_seconds=self._history,
                    tracker_score=self._score, appearance=self._appearance, appearance_gap=self._gap,
-                   stall_seconds=STALL_SECONDS, inference_factory=repr(inference_factory),
+                   stall_seconds=params.STALL_SECONDS, inference_factory=repr(inference_factory),
                    camera_compensation=camera_compensation)
         self._supervisor = Thread(target=self._supervise, daemon=True)
         self._supervisor.start()
@@ -120,8 +114,8 @@ class EdgeTracker:
 
     @staticmethod
     def _validate_seed(seed, image):
-        if not isinstance(seed, Detection) or type(seed.class_id) is not int or not 0 <= seed.class_id < 10:
-            raise ValueError("Seed requires a VisDrone class ID from 0 to 9")
+        if not isinstance(seed, Detection) or type(seed.class_id) is not int or not 0 <= seed.class_id < params.DETECTOR_CLASS_COUNT:
+            raise ValueError(f"Seed requires a VisDrone class ID from 0 to {params.DETECTOR_CLASS_COUNT-1}")
         if len(seed.box) != 4 or not all(isfinite(value) for value in seed.box):
             raise ValueError("Seed box must contain four finite values")
         box = clip(seed.box, image.shape[1], image.shape[0])
@@ -194,7 +188,7 @@ class EdgeTracker:
         self._set_status("lost")
 
     def _watchdog(self):
-        if self._started is not None and not self._stalled and self._clock()-self._started >= STALL_SECONDS:
+        if self._started is not None and not self._stalled and self._clock()-self._started >= params.STALL_SECONDS:
             self._stalled = True
             self._last_error = "Inference worker stalled"
             self._emit("worker_stalled", job_id=self._active.id if self._active else None)
@@ -301,18 +295,18 @@ class EdgeTracker:
 
     def _commit_track(self, job, response, box, stabilized, age):
         lost = self._status == "lost"
-        response.update(score_threshold=self._score, iou_threshold=MIN_PREDICTION_IOU,
-                        motion_threshold=MOTION_GATE, appearance_threshold=self._appearance,
+        response.update(score_threshold=self._score, iou_threshold=params.MIN_PREDICTION_IOU,
+                        motion_threshold=params.MOTION_GATE, appearance_threshold=self._appearance,
                         freshness_threshold=self._freshness, age=age)
         score_ok = box is not None and response.get("score", 0.) >= self._score
         if box is not None:
             response["prediction_iou"] = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
             response["motion_distance"] = job.estimate.distance_squared(stabilized)
-        if score_ok and not lost and response["prediction_iou"] < MIN_PREDICTION_IOU:
+        if score_ok and not lost and response["prediction_iou"] < params.MIN_PREDICTION_IOU:
             self._hint = None
             self._lost()
             return "tracker_prediction_iou_low"
-        motion_ok = score_ok and response["motion_distance"] <= MOTION_GATE
+        motion_ok = score_ok and response["motion_distance"] <= params.MOTION_GATE
         recovery_ok = age <= self._freshness and response.get("appearance", -1.) >= self._appearance
         if not motion_ok or (lost and not recovery_ok):
             if not lost and score_ok and not motion_ok:
@@ -325,7 +319,7 @@ class EdgeTracker:
                 "motion_gate_failed" if not motion_ok else "stale_confirmation" if age > self._freshness else
                 "appearance_below_threshold"
             )
-            if lost or self._rejections >= MAX_REJECTIONS:
+            if lost or self._rejections >= params.MAX_REJECTIONS:
                 self._lost()
             else:
                 self._set_status("coasting")
@@ -336,7 +330,7 @@ class EdgeTracker:
         self._hint = None
         if lost:
             self._confirmations += 1
-            if self._confirmations < CONFIRMATIONS:
+            if self._confirmations < params.CONFIRMATIONS:
                 self._detector_turn = False
                 return "confirmation_pending"
             self._template = job.id
@@ -428,10 +422,10 @@ class EdgeTracker:
                 child.close()
                 parent.close()
                 if process.pid is not None:
-                    process.join(.15)
+                    process.join(params.WORKER_EXIT_GRACE_SECONDS)
                     if process.is_alive():
                         process.terminate()
-                        process.join(.5)
+                        process.join(params.WORKER_TERMINATE_GRACE_SECONDS)
                     if process.is_alive():
                         process.kill()
                         process.join()
@@ -450,14 +444,14 @@ class EdgeTracker:
             with self._condition:
                 self._watchdog()
                 if self._closed or (self._replace and not replacing) or (replacing and self._stalled and
-                    self._started is not None and self._clock()-self._started >= STALL_SECONDS):
+                    self._started is not None and self._clock()-self._started >= params.STALL_SECONDS):
                     if replacing and not self._closed and not self._ready:
                         raise RuntimeError("Replacement inference process failed to start")
                     return
                 job = self._take()
             if job is not None:
                 connection.send(job)
-            if connection.poll(.005):
+            if connection.poll(params.WORKER_POLL_SECONDS):
                 self._read(connection, replacing)
                 replacing = replacing and not self._ready
 

@@ -5,26 +5,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import parameters as params
 from .motion import clip
 from .types import Detection
-
-GRAPHS = ("fear_template", "fear_search", "visdrone")
-TEMPLATE_SIZE = 128
-SEARCH_SIZE = 256
-TEMPLATE_CONTEXT = .2
-SEARCH_CONTEXT = 2.
-STRIDE = 16
-SCORE_SIZE = 16
-MEAN = np.array([.485, .456, .406], dtype=np.float32)
-STD = np.array([.229, .224, .225], dtype=np.float32)
-DETECTOR_WIDTH, DETECTOR_HEIGHT = 640, 384
-DETECTOR_CONFIDENCE, NMS_IOU = .25, .45
-
 
 @dataclass(frozen=True)
 class ModelFactory:
     directory: Path
-    engine: str = "onnx"
+    engine: str = params.DEFAULT_ENGINE
 
     def __call__(self):
         return Models(Path(self.directory), self.engine)
@@ -37,7 +25,7 @@ class Models:
         self.engine = engine
         self.sessions = {}
         try:
-            for graph in GRAPHS:
+            for graph in params.GRAPHS:
                 path = directory / f"{graph}.{engine}"
                 if not path.is_file():
                     raise FileNotFoundError(f"Missing {graph} model at {path}")
@@ -50,7 +38,7 @@ class Models:
         if self.engine == "onnx":
             import onnxruntime as ort
             options = ort.SessionOptions()
-            options.intra_op_num_threads = 2
+            options.intra_op_num_threads = params.ONNX_THREADS
             return ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
         from rknnlite.api import RKNNLite
         model = RKNNLite()
@@ -73,11 +61,11 @@ class Models:
         return values
 
     def template(self, image, box):
-        tensor, _ = fear_crop(image, box, TEMPLATE_SIZE, TEMPLATE_CONTEXT)
+        tensor, _ = fear_crop(image, box, params.TEMPLATE_SIZE, params.TEMPLATE_CONTEXT)
         return self._run("fear_template", tensor)[0]
 
     def track(self, image, prediction, template):
-        tensor, geometry = fear_crop(image, prediction, SEARCH_SIZE, SEARCH_CONTEXT)
+        tensor, geometry = fear_crop(image, prediction, params.SEARCH_SIZE, params.SEARCH_CONTEXT)
         return decode_fear(*self._run("fear_search", tensor, template), geometry)
 
     def detect(self, image):
@@ -107,35 +95,37 @@ def fear_crop(image, box, size, context):
                                     x-left, left+width-x-w, cv2.BORDER_CONSTANT, value=color)
         resized = cv2.resize(padded, (size, size))
     rgb = resized[:, :, ::-1].astype(np.float32)/255.
-    return np.ascontiguousarray(((rgb-MEAN)/STD).transpose(2, 0, 1)[None]), (left, top, width, height)
+    mean = np.asarray(params.FEAR_RGB_MEAN, dtype=np.float32)
+    std = np.asarray(params.FEAR_RGB_STD, dtype=np.float32)
+    return np.ascontiguousarray(((rgb-mean)/std).transpose(2, 0, 1)[None]), (left, top, width, height)
 
 
 def decode_fear(regression, classification, geometry):
-    if regression.shape != (1, 4, SCORE_SIZE, SCORE_SIZE) or classification.shape != (1, 1, SCORE_SIZE, SCORE_SIZE):
+    if regression.shape != (1, 4, params.FEAR_SCORE_SIZE, params.FEAR_SCORE_SIZE) or classification.shape != (1, 1, params.FEAR_SCORE_SIZE, params.FEAR_SCORE_SIZE):
         raise ValueError("Unexpected FEAR search output shapes")
     scores = 1/(1+np.exp(-np.clip(classification[0, 0], -80, 80)))
     row, col = np.unravel_index(scores.argmax(), scores.shape)
     l, t, r, b = regression[0, :, row, col]
     left, top, width, height = geometry
-    xscale, yscale = width/SEARCH_SIZE, height/SEARCH_SIZE
-    box = (round((col*STRIDE-l)*xscale+left), round((row*STRIDE-t)*yscale+top),
-           max(3, round((l+r)*xscale)), max(3, round((t+b)*yscale)))
+    xscale, yscale = width/params.SEARCH_SIZE, height/params.SEARCH_SIZE
+    box = (round((col*params.FEAR_STRIDE-l)*xscale+left), round((row*params.FEAR_STRIDE-t)*yscale+top),
+           max(params.FEAR_MIN_BOX_SIZE, round((l+r)*xscale)), max(params.FEAR_MIN_BOX_SIZE, round((t+b)*yscale)))
     return box, float(scores[row, col])
 
 
 def detector_input(image):
     height, width = image.shape[:2]
-    scale = min(DETECTOR_WIDTH/width, DETECTOR_HEIGHT/height)
+    scale = min(params.DETECTOR_WIDTH/width, params.DETECTOR_HEIGHT/height)
     w, h = max(1, round(width*scale)), max(1, round(height*scale))
-    x, y = (DETECTOR_WIDTH-w)//2, (DETECTOR_HEIGHT-h)//2
-    canvas = np.full((DETECTOR_HEIGHT, DETECTOR_WIDTH, 3), 114, np.uint8)
+    x, y = (params.DETECTOR_WIDTH-w)//2, (params.DETECTOR_HEIGHT-h)//2
+    canvas = np.full((params.DETECTOR_HEIGHT, params.DETECTOR_WIDTH, 3), params.DETECTOR_PADDING, np.uint8)
     canvas[y:y+h, x:x+w] = cv2.resize(image, (w, h))
     tensor = np.ascontiguousarray(canvas[:, :, ::-1].transpose(2, 0, 1)[None], dtype=np.float32)/255.
     return tensor, (x, y, w/width, h/height)
 
 
 def decode_visdrone(output, mapping, shape):
-    if output.shape != (1, 14, 5040):
+    if output.shape != params.DETECTOR_OUTPUT_SHAPE:
         raise ValueError(f"Unexpected VisDrone output shape {output.shape}")
     data = output[0].T
     classes = data[:, 4:].argmax(axis=1)
@@ -143,15 +133,15 @@ def decode_visdrone(output, mapping, shape):
     px, py, sx, sy = mapping
     height, width = shape
     detections = []
-    for class_id in range(10):
+    for class_id in range(params.DETECTOR_CLASS_COUNT):
         boxes, confidences = [], []
-        for index in np.flatnonzero((classes == class_id) & (scores >= DETECTOR_CONFIDENCE)):
+        for index in np.flatnonzero((classes == class_id) & (scores >= params.DETECTOR_CONFIDENCE)):
             cx, cy, w, h = data[index, :4]
             box = clip(((cx-w/2-px)/sx, (cy-h/2-py)/sy, w/sx, h/sy), width, height)
             if box is not None:
                 boxes.append(tuple(map(float, box)))
                 confidences.append(float(scores[index]))
         if boxes:
-            selected = cv2.dnn.NMSBoxes(boxes, confidences, DETECTOR_CONFIDENCE, NMS_IOU)
+            selected = cv2.dnn.NMSBoxes(boxes, confidences, params.DETECTOR_CONFIDENCE, params.NMS_IOU)
             detections.extend(Detection(boxes[index], class_id, confidences[index]) for index in selected)
     return sorted(detections, key=lambda item: item.score, reverse=True)

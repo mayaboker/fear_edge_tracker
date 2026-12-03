@@ -98,7 +98,11 @@ class EdgeTests(unittest.TestCase):
         next_frame = self.submit(2, debug=True)
         self.idle()
         self.assertIsNone(self.edge.debug_snapshot(frame, 2/30))
-        outcome = self.edge.debug_snapshot(next_frame, 3/30)["decision"]
+        recovered = self.edge.debug_snapshot(next_frame, 3/30)
+        outcome = recovered["decision"]
+        self.assertTrue(outcome["reset"])
+        self.assertEqual(recovered["result"].status, "lost")
+        np.testing.assert_allclose(recovered["result"].box, outcome["box"])
         self.assertEqual(outcome["decision"], "detector_correction")
         self.assertEqual(outcome["search_crops"][0]["box"], snapshot["previews"][0])
         self.assertEqual(outcome["candidates"][0]["reason"], "selected")
