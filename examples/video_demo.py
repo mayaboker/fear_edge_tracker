@@ -10,7 +10,7 @@ import cv2
 from loguru import logger
 
 from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, parameters
-from fear_edge_tracker.models import ModelFactory
+from fear_edge_tracker.models import ModelFactory, Models
 
 WINDOW = "FEAR Edge Tracker"
 FEAR_COLOR = (0, 165, 255)
@@ -223,10 +223,42 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
 
 
 
-def replay(capture, tracker, class_id, saved_seed, log):
+def choose_replay_seed(capture, directory, engine, class_id):
+    ok, image = capture.read()
+    if not ok:
+        raise click.ClickException("Could not read the first video frame")
+    detector = Models(directory, engine, graphs=("visdrone",))
+    try:
+        candidates = [item for item in detector.detect(image) if item.class_id == class_id]
+    finally:
+        detector.close()
+    candidate = max(candidates, key=lambda item: item.score, default=None)
+    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    while True:
+        display = image.copy()
+        if candidate is not None:
+            draw_box(display, candidate.box, HANDOFF_COLOR)
+            label(display, f"Class {class_id}  |  Space to confirm  |  R to draw a box  |  Q to quit", (14, 24))
+            if candidate in candidates:
+                label(display, f"YOLO confidence {candidate.score:.3f}", (14, 46))
+        else:
+            label(display, f"YOLO found no class {class_id}  |  R to draw a box  |  Q to quit", (14, 24))
+        cv2.imshow(WINDOW, display)
+        key = cv2.waitKey(30) & 255
+        if key in (ord("q"), 27) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
+            return None
+        if key == ord(" ") and candidate is not None:
+            return image, dict(frame_id=0, box=candidate.box, class_id=class_id)
+        if key == ord("r"):
+            box = cv2.selectROI(WINDOW, image, showCrosshair=True, fromCenter=False)
+            if min(box[2:]) > 0:
+                candidate = Detection(tuple(box), class_id)
+
+
+def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
     fps = capture.get(cv2.CAP_PROP_FPS) or 30.
     frame_id = 0
-    paused, step, reseed, armed = True, False, saved_seed is None, True
+    paused, step, reseed, armed = initial_frame is None, False, saved_seed is None, True
     image = result = None
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     while True:
@@ -235,9 +267,12 @@ def replay(capture, tracker, class_id, saved_seed, log):
             stepping = step
             if stepping:
                 tracker.wait_idle()
-            ok, image = capture.read()
-            if not ok:
-                return
+            if frame_id == 0 and initial_frame is not None:
+                image = initial_frame
+            else:
+                ok, image = capture.read()
+                if not ok:
+                    return
             seed = None
             if saved_seed is not None and frame_id == saved_seed["frame_id"]:
                 seed = Detection(tuple(saved_seed["box"]), saved_seed["class_id"])
@@ -308,15 +343,24 @@ def main():
     if not capture.isOpened():
         raise click.ClickException(f"Could not open {video}")
     try:
+        class_id = options["class_id"]
+        saved_seed = load_seed(options["seed_path"], class_id)
+        initial_frame = None
+        if not options["debug"] and saved_seed is None:
+            selection = choose_replay_seed(capture, models, engine, class_id)
+            if selection is None:
+                return
+            initial_frame, saved_seed = selection
         with ExitStack() as stack:
             log = stack.enter_context(EdgeLog(options["log_path"])) if options["log_path"] else None
             tracker = stack.enter_context(EdgeTracker(ModelFactory(models, engine), log=log,
                                                       camera_compensation=options["camera_compensation"]))
             if not tracker.wait_ready(12):
                 raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
-            saved_seed = load_seed(options["seed_path"], options["class_id"])
-            run_replay = replay_debug if options["debug"] else replay
-            run_replay(capture, tracker, options["class_id"], saved_seed, log)
+            if options["debug"]:
+                replay_debug(capture, tracker, class_id, saved_seed, log)
+            else:
+                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame)
     finally:
         capture.release()
         cv2.destroyAllWindows()

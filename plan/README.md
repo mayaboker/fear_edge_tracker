@@ -31,3 +31,5 @@
 - [0015 Kalman center tuning](0015-kalman-center-tuning.md) — Follow reliable center measurements more closely. Implemented and verified. Commit dfbac61644da8454819060f58027cca80c82be99.
 
 - [0016 YOLO crop scale](0016-yolo-crop-scale.md) — Increase minimum recovery crop to 4×. Implemented and verified. Commit dfbac61644da8454819060f58027cca80c82be99.
+
+- [0017 YOLO replay seed](0017-yolo-replay-seed.md) — Confirm the proposed YOLO target before normal playback. Implemented and verified. Commit pending.

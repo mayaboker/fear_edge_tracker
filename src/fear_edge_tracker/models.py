@@ -19,13 +19,13 @@ class ModelFactory:
 
 
 class Models:
-    def __init__(self, directory, engine):
+    def __init__(self, directory, engine, *, graphs=params.GRAPHS):
         if engine not in ("onnx", "rknn"):
             raise ValueError(f"Unknown inference engine {engine}")
         self.engine = engine
         self.sessions = {}
         try:
-            for graph in params.GRAPHS:
+            for graph in graphs:
                 path = directory / f"{graph}.{engine}"
                 if not path.is_file():
                     raise FileNotFoundError(f"Missing {graph} model at {path}")
