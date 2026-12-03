@@ -32,4 +32,4 @@
 
 - [0016 YOLO crop scale](0016-yolo-crop-scale.md) — Increase minimum recovery crop to 4×. Implemented and verified. Commit dfbac61644da8454819060f58027cca80c82be99.
 
-- [0017 YOLO replay seed](0017-yolo-replay-seed.md) — Confirm the proposed YOLO target before normal playback. Implemented and verified. Commit pending.
+- [0017 YOLO replay seed](0017-yolo-replay-seed.md) — Confirm the proposed YOLO target before normal playback. Implemented and verified. Commit e1a0c387f6c59dd5128f811c167b7590a58c3c34.
