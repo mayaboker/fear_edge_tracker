@@ -47,3 +47,5 @@
 - [0023 Tracker jump recovery](0023-tracker-jump-recovery.md) — Search from the last trusted FEAR position after a jump. Implemented and verified. Commit pending.
 
 - [0024 RK3588 FP16 simulator](0024-rk3588-fp16-simulator.md) — Convert and verify models and add simulator replay. Implemented and verified. Commit pending.
+
+- [0025 YOLO occlusion handoff](0025-yolo-occlusion-handoff.md) — Reject small distractors and use motion to resolve recovery ties. Implemented and verified. Commit pending.

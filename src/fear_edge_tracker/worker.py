@@ -121,17 +121,31 @@ def detect(backend, job, templates, appearance, gap):
                     and dw*dh >= params.RECOVERY_MIN_AREA_RATIO*rw*rh):
                 record["reason"] = "size_gate_failed"
                 continue
+            motion = job.estimate.accepts(map_box(candidate, inverse))
+            record.update(motion=bool(motion), width_ratio=dw/rw, height_ratio=dh/rh)
+            if not motion and min(dw/rw, dh/rh) < params.RECOVERY_OFF_MOTION_MIN_DIMENSION_RATIO:
+                record["reason"] = "off_motion_size_gate_failed"
+                continue
             features = backend.template(frame.image, candidate)
             score = similarity(features, templates[job.trusted_id])
-            motion = job.estimate.accepts(map_box(candidate, inverse))
-            record.update(appearance=score, motion=bool(motion), reason="appearance_below_threshold" if score < appearance else "lower_rank")
+            record.update(appearance=score, reason="appearance_below_threshold" if score < appearance else "lower_rank")
             eligible.append((score, motion, detection.score, candidate, features, record))
         verified = sorted((item for item in eligible if item[0] >= appearance),
                           key=lambda item: item[0], reverse=True)
         info = dict(search_crop=crop, search_crops=attempted, candidates=diagnostics)
+        selected = None
+        selection_reason = "selected"
         if verified and (len(verified) == 1 or verified[0][0]-verified[1][0] >= gap):
-            score, _, _, candidate, features, record = verified[0]
-            record["reason"] = "selected"
+            selected = verified[0]
+        elif verified and not fallback and not job.jump_recovery:
+            contenders = [item for item in verified if verified[0][0]-item[0] < gap]
+            motion_matches = [item for item in contenders if item[1]]
+            if len(motion_matches) == 1 and motion_matches[0][2] >= params.RECOVERY_MOTION_TIEBREAK_SCORE:
+                selected = motion_matches[0]
+                selection_reason = "selected_motion_tiebreak"
+        if selected is not None:
+            score, _, _, candidate, features, record = selected
+            record["reason"] = selection_reason
             templates[job.id] = features
             return dict(info, box=candidate, appearance=score, template=True, reset=True)
         if len(verified) > 1:

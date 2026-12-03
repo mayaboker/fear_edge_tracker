@@ -138,6 +138,8 @@ A sudden FEAR box jump combined with a drop in appearance similarity triggers re
 
 With `LOW_FEAR_SCORE_TRIGGERS_YOLO = True`, one valid FEAR box scored below `TRACKER_SCORE` triggers loss and schedules YOLO on the next eligible frame. The first crop uses that FEAR box and the center velocity measured from two recent overlapping FEAR boxes. If velocity is unavailable, the FEAR crop uses symmetric padding. The regular Kalman crop can run if the FEAR crop misses. Set this parameter to `False` to wait for the usual rejection count.
 
+During YOLO recovery, a candidate that fails the motion check must retain at least 60% of the trusted width and height. In a close appearance tie during regular recovery, the sole motion-consistent contender can win if its YOLO confidence is at least 0.70. Recovery after an identity jump still requires an unambiguous appearance match.
+
 - `--fear-repo` and `--mobile-repo` accept local Git clones for offline staging.
 - `--visdrone-onnx` and `--visdrone-pt` override paths under the neighboring `rk_emu_demo/artifacts/visdrone/` directory. Copies must match the hashes in the model manifest.
 - `--detector-only` limits a command to VisDrone. `verify --onnx-only` skips the simulator.

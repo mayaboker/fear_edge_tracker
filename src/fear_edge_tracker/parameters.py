@@ -63,6 +63,12 @@ APPEARANCE_GAP = .10
 # exactly one passes the motion gate.
 CONFIDENCE_FALLBACK_SCORE = .70
 
+# Minimum YOLO confidence for the sole motion-consistent candidate in a close appearance tie.
+RECOVERY_MOTION_TIEBREAK_SCORE = .70
+
+# Minimum width and height relative to the last trusted box when a detection fails the motion gate.
+RECOVERY_OFF_MOTION_MIN_DIMENSION_RATIO = .60
+
 # Maximum width or height ratio relative to the reference box. Each dimension must also be at
 # least its reciprocal.
 RECOVERY_MAX_SIZE_RATIO = 4.
