@@ -15,6 +15,10 @@ STALL_SECONDS = 10.
 # Minimum FEAR confidence in [0, 1] for accepting a tracking measurement.
 TRACKER_SCORE = .90
 
+# Set False to skip tracker–prediction IoU as a coasting or loss trigger during normal tracking.
+# Recovery confirmations still use RECOVERY_CONFIRMATION_IOU.
+ENABLE_TRACKER_IOU_LOSS = False
+
 # Minimum intersection-over-union in [0, 1] between the FEAR candidate and Kalman prediction
 # during tracking or coasting.
 MIN_PREDICTION_IOU = .50
@@ -96,6 +100,10 @@ RECOVERY_EDGE_MIN_DIMENSION_RATIO = .60
 RECOVERY_TRAILING_FRACTION = .30
 
 # Kalman noise for center, area, aspect ratio, and their tracked velocities.
+# Set True to reject FEAR measurements whose motion distance exceeds MOTION_GATE.
+# With this off, distance is still logged and YOLO's confidence fallback still checks it.
+ENABLE_FEAR_MOTION_GATE = False
+
 # Maximum squared Mahalanobis distance across center, box area, and aspect ratio for a motion-
 # consistent measurement.
 MOTION_GATE = 13.28

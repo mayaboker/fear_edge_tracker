@@ -115,6 +115,10 @@ Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` fro
 
 Edit [`fear_edge_tracker/parameters.py`](src/fear_edge_tracker/parameters.py) before launching replay or starting an inference worker. It contains the tracking thresholds, recovery gates and crop settings, Kalman noise, camera compensation, inference defaults, and diagnostic buffer settings. Model dimensions and normalization in the same module must match the exported artifacts. Explicit `EdgeTracker` constructor arguments still override their corresponding defaults.
 
+Set `ENABLE_TRACKER_IOU_LOSS = False` to evaluate normal tracking without IoU-triggered coasting or loss. Confidence and freshness still apply, and recovery confirmations still use their own overlap threshold.
+
+`ENABLE_FEAR_MOTION_GATE = False` skips the motion rejection for FEAR measurements while retaining the distance in diagnostics. Set it to `True` to restore that rejection. The tracker confidence threshold and the separate tracking IoU switch still apply. YOLO's confidence-only handoff still requires motion consistency.
+
 - `--fear-repo` and `--mobile-repo` accept local Git clones for offline staging.
 - `--visdrone-onnx` and `--visdrone-pt` override paths under the neighboring `rk_emu_demo/artifacts/visdrone/` directory. Copies must match the hashes in the model manifest.
 - `--detector-only` limits a command to VisDrone. `verify --onnx-only` skips the simulator.

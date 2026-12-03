@@ -47,17 +47,22 @@ def draw_box(image, box, color, thickness=2):
         cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
+def status_line(frame_id, fps, status, reason=""):
+    reason = reason.replace("_", " ")
+    return f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  {reason:28s}  |  {status}"
+
+
 def show(image, result, decision, fps):
     display = image.copy()
-    text = f"Frame {result.frame_id}  {result.status}  Source {fps:g} FPS"
+    reason = ""
     if decision is not None and (decision["target_id"], decision["frame_id"]) == (result.target_id, result.frame_id):
         if decision["engine"] == "detect":
             draw_detections(display, decision)
         else:
             draw_box(display, decision.get("box"), FEAR_COLOR)
-        text += f"  {decision['decision']}"
+        reason = decision["decision"]
     draw_box(display, result.box, ESTIMATE_COLOR)
-    label(display, text, (14, 28))
+    label(display, status_line(result.frame_id, fps, result.status, reason), (14, 28))
     cv2.imshow(WINDOW, display)
 
 
@@ -126,7 +131,7 @@ def show_debug(image, snapshot, paused, processing, fps):
     draw_box(display, result.box, ESTIMATE_COLOR)
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
-    label(display, f"Frame {result.frame_id}  {status}  Source {fps:g} FPS  {reason.replace('_', ' ')}", (14, 22))
+    label(display, status_line(result.frame_id, fps, status, reason), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))

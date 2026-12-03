@@ -1,9 +1,10 @@
 import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from fear_edge_tracker import Detection, EdgeTracker
+from fear_edge_tracker import Detection, EdgeTracker, parameters
 
 SEED = Detection((12, 12, 8, 8), 3)
 
@@ -35,6 +36,11 @@ class FakeModels:
 
 class EdgeTests(unittest.TestCase):
     def setUp(self):
+        # Keep the replay's editable gate settings independent of these test scenarios.
+        for name in ("ENABLE_TRACKER_IOU_LOSS", "ENABLE_FEAR_MOTION_GATE"):
+            setting = patch.object(parameters, name, True)
+            setting.start()
+            self.addCleanup(setting.stop)
         self.now = 0.
         self.edge = EdgeTracker(FakeModels, clock=lambda: self.now)
         self.addCleanup(self.edge.close)
@@ -124,6 +130,40 @@ class EdgeTests(unittest.TestCase):
         sample = self.submit(2, debug=True)
         self.idle()
         self.assertEqual(self.edge.debug_snapshot(sample, 3/30)["result"].status, "tracking")
+
+    def test_disabled_tracking_iou_loss_still_uses_motion_gate(self):
+        with (patch.object(parameters, "ENABLE_TRACKER_IOU_LOSS", False),
+              patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", True)):
+            self.start_seed()
+            sample = self.submit(1, 5, debug=True)
+            self.idle()
+            snapshot = self.edge.debug_snapshot(sample, 2/30)
+            self.assertEqual(snapshot["result"].status, "tracking")
+            self.assertEqual(snapshot["decision"]["decision"], "accepted")
+            self.assertLess(snapshot["decision"]["prediction_iou"], parameters.COAST_MIN_PREDICTION_IOU)
+            self.assertFalse(snapshot["decision"]["tracker_iou_loss_enabled"])
+            sample = self.submit(2, 2, debug=True)
+            self.idle()
+            snapshot = self.edge.debug_snapshot(sample, 3/30)
+            self.assertEqual(snapshot["result"].status, "coasting")
+            self.assertEqual(snapshot["decision"]["decision"], "motion_gate_failed")
+
+    def test_disabled_fear_motion_gate_still_requires_confidence(self):
+        with (patch.object(parameters, "ENABLE_TRACKER_IOU_LOSS", False),
+              patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", False)):
+            self.start_seed()
+            frame = self.submit(1, 2, debug=True)
+            self.idle()
+            snapshot = self.edge.debug_snapshot(frame, 2/30)
+            self.assertEqual(snapshot["result"].status, "tracking")
+            self.assertEqual(snapshot["decision"]["decision"], "accepted")
+            self.assertGreater(snapshot["decision"]["motion_distance"], parameters.MOTION_GATE)
+            self.assertFalse(snapshot["decision"]["fear_motion_gate_enabled"])
+            frame = self.submit(2, 3, debug=True)
+            self.idle()
+            snapshot = self.edge.debug_snapshot(frame, 3/30)
+            self.assertEqual(snapshot["result"].status, "coasting")
+            self.assertEqual(snapshot["decision"]["reason"], "low_confidence")
 
     def test_recovery_retries_clipped_candidate_and_checks_confirmation_overlap(self):
         self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=256)

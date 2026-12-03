@@ -299,15 +299,20 @@ class EdgeTracker:
         lost = self._status == "lost"
         response.update(score_threshold=self._score, iou_threshold=params.MIN_PREDICTION_IOU,
                         motion_threshold=params.MOTION_GATE, appearance_threshold=self._appearance,
+                        tracker_iou_loss_enabled=params.ENABLE_TRACKER_IOU_LOSS,
+                        fear_motion_gate_enabled=params.ENABLE_FEAR_MOTION_GATE,
                         freshness_threshold=self._freshness, age=age)
         score_ok = box is not None and response.get("score", 0.) >= self._score
         if box is not None:
             response["prediction_iou"] = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
             response["motion_distance"] = job.estimate.distance_squared(stabilized)
-        motion_ok = score_ok and response["motion_distance"] <= params.MOTION_GATE
+        motion_ok = score_ok and (not params.ENABLE_FEAR_MOTION_GATE
+                                  or response["motion_distance"] <= params.MOTION_GATE)
         overlap = response.get("prediction_iou", 0.)
-        borderline = not lost and motion_ok and params.COAST_MIN_PREDICTION_IOU <= overlap < params.MIN_PREDICTION_IOU
-        if score_ok and not lost and overlap < params.MIN_PREDICTION_IOU and not borderline:
+        low_tracking_iou = (params.ENABLE_TRACKER_IOU_LOSS and score_ok and not lost
+                            and overlap < params.MIN_PREDICTION_IOU)
+        borderline = low_tracking_iou and motion_ok and overlap >= params.COAST_MIN_PREDICTION_IOU
+        if low_tracking_iou and not borderline:
             self._hint = None
             self._lost()
             return "tracker_prediction_iou_low"

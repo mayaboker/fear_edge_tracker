@@ -13,3 +13,9 @@
 - [0006 Fullscreen annotation seed](0006-fullscreen-annotation-seed.md) — Start Debug Car1 with the first annotated target. Implemented and verified. Commit 286218ddfe0f9df0dab4b28dfa5ac1280d543bef.
 
 - [0007 Recovery crop and motion overlay](0007-recovery-crop-and-motion-overlay.md) — Reject partial handoffs and explain crop placement. Implemented and verified. Commit pending.
+
+- [0008 Optional tracker IoU loss](0008-optional-tracker-iou-loss.md) — Make tracking overlap an optional loss trigger. Implemented and verified. Commit pending.
+
+- [0009 Optional FEAR motion gate](0009-optional-fear-motion-gate.md) — Allow confidence-led FEAR tracking experiments. Implemented and verified. Commit pending.
+
+- [0010 Replay status label](0010-replay-status-label.md) — Align FPS and place status last. Implemented and verified. Commit pending.
