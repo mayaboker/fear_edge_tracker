@@ -28,7 +28,7 @@ class CliParser:
         @click.command()
         @click.argument("video", type=click.Path(exists=True, path_type=Path))
         @click.option("--models", type=click.Path(path_type=Path))
-        @click.option("--engine", type=click.Choice(["onnx", "rknn"]), default=parameters.DEFAULT_ENGINE)
+        @click.option("--engine", type=click.Choice(["onnx", "rknn", "rknn-sim"]), default=parameters.DEFAULT_ENGINE)
         @click.option("--class-id", type=click.IntRange(0, parameters.DETECTOR_CLASS_COUNT-1), default=3)
         @click.option("--seed", "seed_path", type=click.Path(exists=True, dir_okay=False, path_type=Path),
                       help="JSON seed or comma-separated text annotation starting at frame zero.")
@@ -209,7 +209,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
-            if not tracker.wait_ready(12):
+            if not tracker.wait_ready():
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
             paused, reseed = True, True
         key = cv2.waitKey(UI_POLL_MS) & 255
@@ -295,7 +295,7 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
-            if not tracker.wait_ready(12):
+            if not tracker.wait_ready():
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
             paused, reseed = True, True
         show(image, result, tracker.last_decision, fps, tracker_decision=tracker.last_tracker_decision)
@@ -338,7 +338,7 @@ def main():
     if not isinstance(options, dict):
         return
     video, engine = options["video"], options["engine"]
-    models = options["models"] or Path("models") / engine
+    models = options["models"] or Path("models") / ("onnx" if engine == "rknn-sim" else engine)
     capture = cv2.VideoCapture(str(video))
     if not capture.isOpened():
         raise click.ClickException(f"Could not open {video}")
@@ -353,9 +353,11 @@ def main():
             initial_frame, saved_seed = selection
         with ExitStack() as stack:
             log = stack.enter_context(EdgeLog(options["log_path"])) if options["log_path"] else None
+            startup = parameters.RKNN_SIM_STARTUP_SECONDS if engine == "rknn-sim" else parameters.STALL_SECONDS
             tracker = stack.enter_context(EdgeTracker(ModelFactory(models, engine), log=log,
+                                                      startup_seconds=startup,
                                                       camera_compensation=options["camera_compensation"]))
-            if not tracker.wait_ready(12):
+            if not tracker.wait_ready():
                 raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
             if options["debug"]:
                 replay_debug(capture, tracker, class_id, saved_seed, log)

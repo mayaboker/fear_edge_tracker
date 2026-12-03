@@ -107,6 +107,21 @@ Debug Car1 opens fullscreen and starts paused with the first annotated box alrea
 | Cyan | YOLO detection selected for handoff to FEAR |
 | Yellow arrow | Direction and forward padding used to place and size the YOLO crop |
 
+### RK3588 FP16 simulator replay
+
+Run **FEAR Edge Tracker: Debug Car1 RKNN Simulator** from VS Code's **Tasks: Run Task** menu. The task uses the Toolkit2 simulator from `.venv-models`, starts paused on the annotated Car1 target, and prints its JSON Lines log path. It compiles the RK3588 FP16 graphs from `models/onnx` when the worker starts.
+
+Prepare the simulator environment after downloading the Toolkit2 wheel under [Installation](#installation).
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-models uv sync --group models --group demo --extra onnx
+uv pip install --python .venv-models/bin/python --no-deps vendor/rknn_toolkit2-2.3.2-cp312-*.whl
+uv pip install --python .venv-models/bin/python --no-deps --reinstall opencv-python==4.11.0.86
+.venv-models/bin/python scripts/prepare_models.py convert-rknn
+```
+
+`convert-rknn` exports the FEAR template, FEAR search, and VisDrone models to `models/rknn` and compares simulator tensors with ONNX Runtime. The build uses FP16 with integer quantization disabled. The exported files are for the board backend selected by `--engine rknn`.
+
 ### Python API
 
 Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, and position uncertainty. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.

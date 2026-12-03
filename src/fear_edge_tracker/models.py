@@ -9,6 +9,26 @@ from . import parameters as params
 from .motion import clip
 from .types import Detection
 
+def build_rk3588_fp16(path):
+    """Build an RKNN graph for export or local simulation."""
+    from rknn.api import RKNN
+
+    model = RKNN(verbose=False)
+    try:
+        for operation, action in (
+            ("configure", lambda: model.config(target_platform=params.RKNN_TARGET_PLATFORM,
+                                              float_dtype=params.RKNN_FLOAT_DTYPE)),
+            ("load ONNX", lambda: model.load_onnx(model=str(path))),
+            ("build FP16", lambda: model.build(do_quantization=False)),
+        ):
+            if action() != 0:
+                raise RuntimeError(f"{path}: RKNN {operation} failed")
+        return model
+    except BaseException:
+        model.release()
+        raise
+
+
 @dataclass(frozen=True)
 class ModelFactory:
     directory: Path
@@ -20,13 +40,14 @@ class ModelFactory:
 
 class Models:
     def __init__(self, directory, engine, *, graphs=params.GRAPHS):
-        if engine not in ("onnx", "rknn"):
+        if engine not in ("onnx", "rknn", "rknn-sim"):
             raise ValueError(f"Unknown inference engine {engine}")
         self.engine = engine
         self.sessions = {}
+        extension = "onnx" if engine == "rknn-sim" else engine
         try:
             for graph in graphs:
-                path = directory / f"{graph}.{engine}"
+                path = directory / f"{graph}.{extension}"
                 if not path.is_file():
                     raise FileNotFoundError(f"Missing {graph} model at {path}")
                 self.sessions[graph] = self._open(path)
@@ -40,6 +61,15 @@ class Models:
             options = ort.SessionOptions()
             options.intra_op_num_threads = params.ONNX_THREADS
             return ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
+        if self.engine == "rknn-sim":
+            model = build_rk3588_fp16(path)
+            try:
+                if model.init_runtime() != 0:
+                    raise RuntimeError(f"{path}: RKNN simulator initialization failed")
+                return model
+            except BaseException:
+                model.release()
+                raise
         from rknnlite.api import RKNNLite
         model = RKNNLite()
         try:
@@ -73,7 +103,7 @@ class Models:
         return decode_visdrone(self._run("visdrone", tensor)[0], mapping, image.shape[:2])
 
     def close(self):
-        if self.engine == "rknn":
+        if self.engine in ("rknn", "rknn-sim"):
             for session in self.sessions.values():
                 session.release()
         self.sessions.clear()

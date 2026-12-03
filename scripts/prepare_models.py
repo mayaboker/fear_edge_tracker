@@ -224,13 +224,10 @@ def convert_or_verify(args):
                 print(f"{graph}: ONNX verified")
                 continue
 
-            from rknn.api import RKNN
+            from fear_edge_tracker.models import build_rk3588_fp16
 
-            model = RKNN(verbose=False)
+            model = build_rk3588_fp16(path)
             stack.callback(model.release)
-            checked(model.config(target_platform="rk3588"), graph, "config")
-            checked(model.load_onnx(model=str(path)), graph, "load ONNX")
-            checked(model.build(do_quantization=False), graph, "build")
             if args.command == "convert-rknn":
                 checked(model.export_rknn(str(output / f"{graph}.rknn")), graph, "export")
             checked(model.init_runtime(), graph, "initialize simulator")

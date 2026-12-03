@@ -161,9 +161,18 @@ CAMERA_MIN_INLIERS = 12
 CAMERA_MIN_INLIER_FRACTION = .50
 
 # Runtime inference settings.
-# Inference backend to use by default. Choose "onnx" for CPU or "rknn" for a compatible RKNN
-# runtime.
+# Inference backend default. Choose "onnx" for CPU, "rknn-sim" for host simulation, or
+# "rknn" for a compatible board runtime.
 DEFAULT_ENGINE = "onnx"
+
+# Allow the host simulator to compile its three RK3588 graphs before the worker is ready.
+RKNN_SIM_STARTUP_SECONDS = 60.
+
+# Target chip used for both exported graphs and the host simulation build.
+RKNN_TARGET_PLATFORM = "rk3588"
+
+# Floating-point precision used by the RKNN build when integer quantization is disabled.
+RKNN_FLOAT_DTYPE = "float16"
 
 # Number of CPU threads available to an ONNX Runtime session for parallel work within an
 # operation.

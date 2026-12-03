@@ -29,13 +29,17 @@ class EdgeTracker:
     def __init__(self, inference_factory: Callable[[], InferenceBackend], *, freshness_seconds=params.FRESHNESS_SECONDS,
                  history_seconds=params.HISTORY_SECONDS, tracker_score=params.TRACKER_SCORE,
                  appearance=params.APPEARANCE_THRESHOLD,
-                 appearance_gap=params.APPEARANCE_GAP, camera_compensation=params.CAMERA_COMPENSATION, log=None, clock=monotonic):
+                 appearance_gap=params.APPEARANCE_GAP, camera_compensation=params.CAMERA_COMPENSATION,
+                 startup_seconds=params.STALL_SECONDS, log=None, clock=monotonic):
         if not isfinite(history_seconds) or not 0 < freshness_seconds <= history_seconds:
             raise ValueError("Require 0 < freshness_seconds <= history_seconds < infinity")
         if not all(isfinite(value) for value in (tracker_score, appearance, appearance_gap)) or not (
             0 <= tracker_score <= 1 and -1 <= appearance <= 1 and 0 <= appearance_gap <= 2
         ):
             raise ValueError("Invalid confidence or appearance thresholds")
+        if not isfinite(startup_seconds) or startup_seconds <= 0:
+            raise ValueError("startup_seconds must be finite and positive")
+        self._startup_seconds = startup_seconds
         self._factory = inference_factory
         self._freshness, self._history = freshness_seconds, history_seconds
         self._score, self._appearance, self._gap = tracker_score, appearance, appearance_gap
@@ -53,7 +57,7 @@ class EdgeTracker:
         self._reset()
         self._emit("pipeline_started", freshness_seconds=self._freshness, history_seconds=self._history,
                    tracker_score=self._score, appearance=self._appearance, appearance_gap=self._gap,
-                   stall_seconds=params.STALL_SECONDS, inference_factory=repr(inference_factory),
+                   stall_seconds=params.STALL_SECONDS, startup_seconds=self._startup_seconds, inference_factory=repr(inference_factory),
                    camera_compensation=camera_compensation)
         self._supervisor = Thread(target=self._supervise, daemon=True)
         self._supervisor.start()
@@ -198,7 +202,8 @@ class EdgeTracker:
         self._set_status("lost")
 
     def _watchdog(self):
-        if self._started is not None and not self._stalled and self._clock()-self._started >= params.STALL_SECONDS:
+        deadline = params.STALL_SECONDS if self._ready else self._startup_seconds
+        if self._started is not None and not self._stalled and self._clock()-self._started >= deadline:
             self._stalled = True
             self._last_error = "Inference worker stalled"
             self._emit("worker_stalled", job_id=self._active.id if self._active else None)
@@ -441,6 +446,8 @@ class EdgeTracker:
             self._condition.notify_all()
 
     def wait_ready(self, timeout: float | None = None) -> bool:
+        if timeout is None:
+            timeout = self._startup_seconds + params.WORKER_EXIT_GRACE_SECONDS
         with self._condition:
             self._condition.wait_for(lambda: self._closed or (self._ready and not self._stalled)
                                      or (self._stalled and not self._replace), timeout=timeout)
@@ -540,11 +547,10 @@ class EdgeTracker:
         while True:
             with self._condition:
                 self._watchdog()
-                if self._closed or (self._replace and not replacing) or (replacing and self._stalled and
-                    self._started is not None and self._clock()-self._started >= params.STALL_SECONDS):
-                    if replacing and not self._closed and not self._ready:
-                        raise RuntimeError("Replacement inference process failed to start")
+                if self._closed or (self._replace and not replacing):
                     return
+                if not self._ready and self._started is not None and self._clock()-self._started >= self._startup_seconds:
+                    raise RuntimeError("Inference worker startup timed out")
                 job = self._take()
             if job is not None:
                 connection.send(job)
