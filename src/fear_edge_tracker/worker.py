@@ -18,6 +18,7 @@ class Job:
     weak_hint: object
     fear_search: object = None
     jump_recovery: bool = False
+    recovery_crop_scale: int = 1
 
 
 def similarity(a, b):
@@ -45,7 +46,7 @@ def recovery_regions(job, *, include_retry=False):
     for mode, anchor, direction in modes:
         crop, motion = recovery_geometry(anchor, sigma, direction, job.reference, width, height,
                                          retry=mode == "expanded",
-                                         weak_hint=mode == "weak_fear_hint")
+                                         weak_hint=mode == "weak_fear_hint", scale=job.recovery_crop_scale)
         if crop is not None:
             regions.append(dict(box=crop, fallback=mode in ("fear_low_score", "weak_fear_hint"),
                                 mode=mode, motion=motion, velocity_px_per_s=tuple(map(float, direction))))

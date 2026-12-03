@@ -95,7 +95,7 @@ uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --debu
   --seed data/anno/UAV123_10fps/car1_1.txt
 ```
 
-Debug Car1 opens fullscreen and starts paused with the first annotated box already selected. Press **Space** to play. For a different recording, supply a matching seed or omit it to draw a box. Debug mode waits for each frame's inference and pauses on the frame that first enters `lost`. Press **N** to step one frame or **Space** to resume until the next loss episode. The overlay shows source video FPS, measured output FPS, and Kalman FPS. Kalman FPS counts only published results with an estimate for the active selection. The output rate uses wall-clock time between recent published results, including time spent waiting or paused between submissions. Each returned YOLO detection shows its class ID, confidence, and decision on the searched frame. The terminal reports the failure reason and available gate measurements.
+Debug Car1 opens fullscreen and starts paused with the first annotated box already selected. Press **Space** to play. For a different recording, supply a matching seed or omit it to draw a box. Debug mode waits for each frame's inference and pauses on the frame that first enters `lost`. Press **N** to step one retained frame or **Space** to resume until the next loss episode. The overlay shows source video FPS, measured output FPS, and Kalman FPS. Kalman FPS counts only published results with an estimate for the active selection. The output rate uses wall-clock time between recent published results, including time spent waiting or paused between submissions. Each returned YOLO detection shows its class ID, confidence, and decision on the searched frame. The terminal reports the failure reason and available gate measurements.
 
 | Box color | Meaning |
 | --- | --- |
@@ -124,6 +124,10 @@ uv pip install --python .venv-models/bin/python --no-deps --reinstall opencv-pyt
 
 `convert-rknn` exports the FEAR template, FEAR search, and VisDrone models to `models/rknn` and compares simulator tensors with ONNX Runtime. The build uses FP16 with integer quantization disabled. The exported files are for the board backend selected by `--engine rknn`.
 
+### Radxa hardware replay
+
+From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. Press **Space** in the forwarded window to confirm the YOLO selection. Each run prints its remote log path.
+
 ### Python API
 
 Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, position uncertainty, and measured `output_fps` and `kalman_fps` once enough results have been published. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
@@ -131,6 +135,8 @@ Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` fro
 ## Configuration
 
 Edit [`fear_edge_tracker/parameters.py`](src/fear_edge_tracker/parameters.py) before launching replay or starting an inference worker. It contains the tracking thresholds, recovery gates and crop settings, Kalman noise, camera compensation, inference defaults, and diagnostic buffer settings. Model dimensions and normalization in the same module must match the exported artifacts. Explicit `EdgeTracker` constructor arguments still override their corresponding defaults.
+
+`REPLAY_FRAME_STRIDE` accepts `1`, `2`, `3`, or `4` in normal and debug replay. The example submits one source frame per stride and keeps its original ID and timestamp. For a 30 FPS source such as Car1, the corresponding input rates are 30, 15, 10, and 7.5 Hz. Each debug step advances by one retained frame. The stride also multiplies the width and height of YOLO recovery crops, up to the frame dimensions.
 
 The Kalman center defaults use measurement variance of 4 px² per axis and process acceleration variance of 6400 per axis. These settings let accepted FEAR boxes pull the estimate toward a turn faster.
 

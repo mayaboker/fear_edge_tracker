@@ -37,7 +37,7 @@ class EdgeTracker:
                  history_seconds=params.HISTORY_SECONDS, tracker_score=params.TRACKER_SCORE,
                  appearance=params.APPEARANCE_THRESHOLD,
                  appearance_gap=params.APPEARANCE_GAP, camera_compensation=params.CAMERA_COMPENSATION,
-                 startup_seconds=params.STALL_SECONDS, log=None, clock=monotonic):
+                 startup_seconds=params.STALL_SECONDS, recovery_crop_scale=1, log=None, clock=monotonic):
         if not isfinite(history_seconds) or not 0 < freshness_seconds <= history_seconds:
             raise ValueError("Require 0 < freshness_seconds <= history_seconds < infinity")
         if not all(isfinite(value) for value in (tracker_score, appearance, appearance_gap)) or not (
@@ -46,6 +46,9 @@ class EdgeTracker:
             raise ValueError("Invalid confidence or appearance thresholds")
         if not isfinite(startup_seconds) or startup_seconds <= 0:
             raise ValueError("startup_seconds must be finite and positive")
+        if type(recovery_crop_scale) is not int or recovery_crop_scale < 1:
+            raise ValueError("recovery_crop_scale must be a positive integer")
+        self._recovery_crop_scale = recovery_crop_scale
         self._startup_seconds = startup_seconds
         self._factory = inference_factory
         self._freshness, self._history = freshness_seconds, history_seconds
@@ -246,7 +249,8 @@ class EdgeTracker:
                         hint = self._fresh_hint(next_capture_time, frame.pose)
                         job = Job(0, frame, next_operation, planned, self._reference, self._template,
                                   self._trusted, hint,
-                                  self._fear_search_region(next_capture_time, frame.pose), self._jump_anchor is not None)
+                                  self._fear_search_region(next_capture_time, frame.pose), self._jump_anchor is not None,
+                                  recovery_crop_scale=self._recovery_crop_scale)
                         preview_crops = recovery_regions(job)
                         previews = [crop["box"] for crop in preview_crops]
                     else:
@@ -326,7 +330,8 @@ class EdgeTracker:
         if mode == "detect":
             self._fear_search_anchor = None
         self._active = Job(self._serial, frame, mode, prediction, self._reference,
-                           self._template, self._trusted, hint, fear_search, self._jump_anchor is not None)
+                           self._template, self._trusted, hint, fear_search, self._jump_anchor is not None,
+                           recovery_crop_scale=self._recovery_crop_scale)
         return self._active
 
     def _commit(self, job, response):

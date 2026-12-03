@@ -57,3 +57,5 @@
 - [0028 Debug Kalman trajectory](0028-debug-kalman-trajectory.md) — Draw the last 60 estimate centers in debug replay. Implemented and verified. Commit pending.
 
 - [0029 Car1 RKNN simulator replay](0029-car1-rknn-simulator-replay.md) — Add source-paced simulator playback. Implemented and verified. Commit pending.
+
+- [0030 Half-rate replay input](0030-half-rate-replay-input.md) — Select replay input at full, half, third, or quarter source cadence. Implemented and verified. Commit pending.

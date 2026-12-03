@@ -2,7 +2,8 @@
 from collections import deque
 from contextlib import ExitStack
 import json
-from math import isfinite
+from math import ceil, isfinite
+from os import getenv
 from pathlib import Path
 from time import monotonic
 
@@ -14,6 +15,7 @@ from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, parameters
 from fear_edge_tracker.models import ModelFactory, Models
 
 WINDOW = "FEAR Edge Tracker"
+ENGINE_LABELS = {"onnx": "ONNX CPU", "rknn": "RKNN NPU", "rknn-sim": "RKNN Simulator"}
 FEAR_COLOR = (0, 165, 255)
 ESTIMATE_COLOR = (0, 0, 255)
 YOLO_COLOR = (255, 0, 255)
@@ -43,22 +45,65 @@ class CliParser:
         return parse
 
 
+def scenario_title(video, engine, debug):
+    mode = "Debug" if debug else "Replay"
+    connection = " over SSH" if getenv("SSH_CONNECTION") else ""
+    return f"{WINDOW} | {video.stem} | {mode}{connection} | {ENGINE_LABELS[engine]}"
+
+
+def open_window(title):
+    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    cv2.setWindowTitle(WINDOW, title)
+
+
 def draw_box(image, box, color, thickness=2):
     if box is not None and len(box) == 4 and all(isfinite(value) for value in box):
         x, y, w, h = map(round, box)
         cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
-def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None, kalman_fps=None):
+class ReplayInput:
+    """Read retained source frames without offering skipped frames to the tracker."""
+
+    def __init__(self, capture, seed, initial_frame=None):
+        self.capture = capture
+        self.source_fps = capture.get(cv2.CAP_PROP_FPS) or 30.
+        self.stride = parameters.REPLAY_FRAME_STRIDE
+        if type(self.stride) is not int or self.stride not in (1, 2, 3, 4):
+            raise click.ClickException("REPLAY_FRAME_STRIDE must be an integer from 1 to 4")
+        self.input_fps = self.source_fps/self.stride
+        self.next_id = (seed["frame_id"] if seed is not None else 0) % self.stride
+        self._position = int(initial_frame is not None)
+        self._initial_frame = initial_frame
+
+    def read(self):
+        frame_id = self.next_id
+        if self._initial_frame is not None:
+            image, self._initial_frame = self._initial_frame, None
+        else:
+            while self._position < frame_id:
+                if not self.capture.grab():
+                    return None
+                self._position += 1
+            ok, image = self.capture.read()
+            if not ok:
+                return None
+            self._position += 1
+        self.next_id += self.stride
+        return frame_id, image
+
+
+def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None, kalman_fps=None, input_fps=None):
     reason = reason.replace("_", " ")
     confidence = f"{score:.3f}" if score is not None and isfinite(score) else "-"
     actual = f"{output_fps:.2f}" if output_fps is not None else "-"
     kalman = f"{kalman_fps:.2f}" if kalman_fps is not None else "-"
-    return (f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  Output FPS {actual:>6}"
+    rate = fps if input_fps is None else input_fps
+    return (f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  Input FPS {rate:6.2f}  |  Output FPS {actual:>6}"
             f"  |  Kalman FPS {kalman:>6}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}")
 
 
-def show(image, result, decision, fps, *, tracker_decision=None):
+def show(image, result, decision, fps, *, tracker_decision=None, input_fps=None):
     display = image.copy()
     reason, score = "", None
     if decision is not None and (decision["target_id"], decision["frame_id"]) == (result.target_id, result.frame_id):
@@ -76,7 +121,7 @@ def show(image, result, decision, fps, *, tracker_decision=None):
             score = tracker_decision.get("score")
     draw_box(display, result.box, ESTIMATE_COLOR)
     label(display, status_line(result.frame_id, fps, result.status, reason, score, output_fps=result.output_fps,
-                               kalman_fps=result.kalman_fps), (14, 28))
+                               kalman_fps=result.kalman_fps, input_fps=input_fps), (14, 28))
     cv2.imshow(WINDOW, display)
 
 
@@ -137,7 +182,7 @@ def draw_kalman_trajectory(image, history):
         previous = center
 
 
-def show_debug(image, snapshot, paused, processing, fps, *, trajectory=()):
+def show_debug(image, snapshot, paused, processing, fps, *, trajectory=(), input_fps=None):
     display = image.copy()
     draw_kalman_trajectory(display, trajectory)
     result = snapshot["result"]
@@ -161,7 +206,7 @@ def show_debug(image, snapshot, paused, processing, fps, *, trajectory=()):
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
     score = detail.get("score") if engine == "track" else None
     label(display, status_line(result.frame_id, fps, status, reason, score, output_fps=result.output_fps,
-                               kalman_fps=result.kalman_fps), (14, 22))
+                               kalman_fps=result.kalman_fps, input_fps=input_fps), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))
@@ -188,20 +233,21 @@ def report_debug(snapshot):
     logger.info("Frame {} {} {}", snapshot["result"].frame_id, reason, metrics)
 
 
-def replay_debug(capture, tracker, class_id, saved_seed, log):
-    fps = capture.get(cv2.CAP_PROP_FPS) or 30.
-    frame_id = 0
+def replay_debug(capture, tracker, class_id, saved_seed, log, *, title=WINDOW):
+    source = ReplayInput(capture, saved_seed)
+    fps = source.source_fps
     paused, step, reseed, armed = True, False, saved_seed is None, True
     result = None
     processing = False
     trajectory = deque(maxlen=KALMAN_TRAIL_FRAMES)
-    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    open_window(title)
     cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     while True:
         if not processing and (result is None or not paused or step or reseed):
-            ok, image = capture.read()
-            if not ok:
+            retained = source.read()
+            if retained is None:
                 return
+            frame_id, image = retained
             seed = None
             if saved_seed is not None and frame_id == saved_seed["frame_id"]:
                 seed = Detection(tuple(saved_seed["box"]), saved_seed["class_id"])
@@ -214,12 +260,11 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
             result = tracker.submit(frame_id, frame_id/fps, image, seed=seed, debug=True)
             if result.target_id != previous_target:
                 trajectory.clear()
-            frame_id += 1
             step = reseed = False
             processing = True
-        snapshot = tracker.debug_snapshot(result, frame_id/fps)
+        snapshot = tracker.debug_snapshot(result, source.next_id/fps)
         if processing and tracker.wait_idle(0):
-            snapshot = tracker.debug_snapshot(result, frame_id/fps)
+            snapshot = tracker.debug_snapshot(result, source.next_id/fps)
             processing = False
             trajectory.append(snapshot["result"].box)
             report_debug(snapshot)
@@ -230,7 +275,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
                 paused, armed = True, False
                 if log:
                     log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")
-        show_debug(image, snapshot, paused, processing, fps, trajectory=trajectory)
+        show_debug(image, snapshot, paused, processing, fps, trajectory=trajectory, input_fps=source.input_fps)
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
@@ -247,13 +292,13 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
         if key == ord("n") and paused and not processing:
             step = True
             if log:
-                log.emit("debug_step", frame_id=frame_id)
+                log.emit("debug_step", frame_id=source.next_id)
         if key == ord("r") and paused and not processing:
             reseed = True
 
 
 
-def choose_replay_seed(capture, directory, engine, class_id):
+def choose_replay_seed(capture, directory, engine, class_id, *, title=WINDOW):
     ok, image = capture.read()
     if not ok:
         raise click.ClickException("Could not read the first video frame")
@@ -263,7 +308,7 @@ def choose_replay_seed(capture, directory, engine, class_id):
     finally:
         detector.close()
     candidate = max(candidates, key=lambda item: item.score, default=None)
-    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    open_window(title)
     while True:
         display = image.copy()
         if candidate is not None:
@@ -285,24 +330,22 @@ def choose_replay_seed(capture, directory, engine, class_id):
                 candidate = Detection(tuple(box), class_id)
 
 
-def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
-    fps = capture.get(cv2.CAP_PROP_FPS) or 30.
-    frame_id = 0
+def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW):
+    source = ReplayInput(capture, saved_seed, initial_frame)
+    fps = source.source_fps
     paused, step, reseed = initial_frame is None, False, saved_seed is None
     image = result = None
-    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    open_window(title)
     while True:
         start = monotonic()
         if image is None or not paused or step or reseed:
             stepping = step
             if stepping:
                 tracker.wait_idle()
-            if frame_id == 0 and initial_frame is not None:
-                image = initial_frame
-            else:
-                ok, image = capture.read()
-                if not ok:
-                    return
+            retained = source.read()
+            if retained is None:
+                return
+            frame_id, image = retained
             seed = None
             if saved_seed is not None and frame_id == saved_seed["frame_id"]:
                 seed = Detection(tuple(saved_seed["box"]), saved_seed["class_id"])
@@ -315,7 +358,6 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
             result = tracker.submit(frame_id, frame_id/fps, image, seed=seed)
             if stepping or seed is not None:
                 tracker.wait_idle()
-            frame_id += 1
             step = False
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
@@ -323,8 +365,9 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
             if not tracker.wait_ready():
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
             paused, reseed = True, True
-        show(image, result, tracker.last_decision, fps, tracker_decision=tracker.last_tracker_decision)
-        delay = 30 if paused else max(1, round((1/fps-(monotonic()-start))*1000))
+        show(image, result, tracker.last_decision, fps, tracker_decision=tracker.last_tracker_decision,
+             input_fps=source.input_fps)
+        delay = 30 if paused else max(1, ceil((1/source.input_fps-(monotonic()-start))*1000))
         key = cv2.waitKey(delay) & 255
         if key in (ord("q"), 27):
             return
@@ -363,6 +406,7 @@ def main():
     if not isinstance(options, dict):
         return
     video, engine = options["video"], options["engine"]
+    title = scenario_title(video, engine, options["debug"])
     models = options["models"] or Path("models") / ("onnx" if engine == "rknn-sim" else engine)
     capture = cv2.VideoCapture(str(video))
     if not capture.isOpened():
@@ -372,7 +416,7 @@ def main():
         saved_seed = load_seed(options["seed_path"], class_id)
         initial_frame = None
         if not options["debug"] and saved_seed is None:
-            selection = choose_replay_seed(capture, models, engine, class_id)
+            selection = choose_replay_seed(capture, models, engine, class_id, title=title)
             if selection is None:
                 return
             initial_frame, saved_seed = selection
@@ -381,13 +425,14 @@ def main():
             startup = parameters.RKNN_SIM_STARTUP_SECONDS if engine == "rknn-sim" else parameters.STALL_SECONDS
             tracker = stack.enter_context(EdgeTracker(ModelFactory(models, engine), log=log,
                                                       startup_seconds=startup,
+                                                      recovery_crop_scale=parameters.REPLAY_FRAME_STRIDE,
                                                       camera_compensation=options["camera_compensation"]))
             if not tracker.wait_ready():
                 raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
             if options["debug"]:
-                replay_debug(capture, tracker, class_id, saved_seed, log)
+                replay_debug(capture, tracker, class_id, saved_seed, log, title=title)
             else:
-                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame)
+                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame, title=title)
     finally:
         capture.release()
         cv2.destroyAllWindows()

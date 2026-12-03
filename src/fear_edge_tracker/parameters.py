@@ -76,8 +76,7 @@ RECOVERY_MAX_SIZE_RATIO = 4.
 # Minimum candidate area as a fraction of the frozen reference box area.
 RECOVERY_MIN_AREA_RATIO = .15
 
-# Maximum fraction of the frame width or height that the corresponding recovery crop dimension
-# can occupy.
+# Maximum fraction of the frame width or height for the base recovery crop before scaling.
 RECOVERY_FRAME_FRACTION = .35
 
 # Minimum FEAR confidence for a rejected box to serve as search evidence below TRACKER_SCORE.
@@ -238,6 +237,10 @@ DETECTOR_OUTPUT_SHAPE = (1, 14, 5040)
 
 # Byte value used for each RGB channel in the detector letterbox padding.
 DETECTOR_PADDING = 114
+
+# Source frames per submitted replay frame. Use 1, 2, 3, or 4 for full, half, third, or quarter rate.
+# Both replay modes preserve source timestamps and multiply YOLO recovery crop dimensions by this stride.
+REPLAY_FRAME_STRIDE = 1
 
 # Number of recent publications used to measure overall and Kalman output FPS. Use at least two.
 OUTPUT_FPS_SAMPLE_COUNT = 16

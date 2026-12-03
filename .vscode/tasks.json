@@ -75,6 +75,31 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "FEAR Edge Tracker: Replay Car1 on Radxa",
+      "type": "process",
+      "command": "ssh",
+      "args": [
+        "-X",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "radxa@10.0.0.58",
+        "if [ -z \"$DISPLAY\" ] || ! xdpyinfo >/dev/null 2>&1; then printf '%s\\n' 'X11 display unavailable. Run this task from local VS Code with access to a desktop display.' >&2; exit 1; fi; cd ~/projects/fear_edge_tracker && mkdir -p logs && log_dir=$(mktemp -d logs/car1-rk3588.XXXXXXXX) && log_path=\"$log_dir/car1.jsonl\" && printf \"Remote replay log: %s/%s\\n\" \"$PWD\" \"$log_path\" && exec .venv/bin/python examples/video_demo.py data/car1.mp4 --class-id 3 --engine rknn --log \"$log_path\""
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
     }
   ]
 }

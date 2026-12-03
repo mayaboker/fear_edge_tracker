@@ -93,7 +93,7 @@ class Estimate:
         return Estimate(self.time, state, covariance, self.noise)
 
 
-def recovery_geometry(box, sigma, velocity, reference, width, height, *, retry=False, weak_hint=False):
+def recovery_geometry(box, sigma, velocity, reference, width, height, *, retry=False, weak_hint=False, scale=1):
     bounds, forward = [], []
     minimum = params.RECOVERY_RETRY_CROP_SCALE if retry else params.RECOVERY_MIN_CROP_SCALE
     for start, size, std, speed, ref, edge in zip(box[:2], box[2:], sigma, velocity, reference[2:], (width, height)):
@@ -109,6 +109,11 @@ def recovery_geometry(box, sigma, velocity, reference, width, height, *, retry=F
             behind = 1-params.RECOVERY_TRAILING_FRACTION if speed < 0 else params.RECOVERY_TRAILING_FRACTION
             left = start-(total-size-lead)/2-lead*behind
             forward.append(float(np.copysign(lead*(1-params.RECOVERY_TRAILING_FRACTION), speed)))
+        if scale > 1:
+            expanded = min(edge, total*scale)
+            left = max(0, min(edge-expanded, left-(expanded-total)/2))
+            total = expanded
+            cap = edge
         bounds.append((max(0, min(edge, int(np.floor(left)))),
                        max(0, min(edge, min(int(np.floor(left))+cap, int(np.ceil(left+total)))))))
     (x0, x1), (y0, y1) = bounds
