@@ -35,3 +35,5 @@
 - [0017 YOLO replay seed](0017-yolo-replay-seed.md) — Confirm the proposed YOLO target before normal playback. Implemented and verified. Commit e1a0c387f6c59dd5128f811c167b7590a58c3c34.
 
 - [0018 Remove disabled tracking gates](0018-remove-disabled-tracking-gates.md) — Simplify confidence-led FEAR tracking while retaining recovery checks. Implemented and verified. Commit 9229d9b8b68993ae0c4788b3233264c2f2988d4b.
+
+- [0019 Car9 replay task](0019-car9-replay-task.md) — Start Car9 in normal replay. Implemented and verified. Commit pending.

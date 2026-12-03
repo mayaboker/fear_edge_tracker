@@ -20,6 +20,24 @@
       "problemMatcher": []
     },
     {
+      "label": "FEAR Edge Tracker: Replay Car9",
+      "type": "process",
+      "command": "uv",
+      "args": [
+        "run",
+        "--no-sync",
+        "python",
+        "examples/video_demo.py",
+        "data/car9.avi",
+        "--class-id",
+        "3"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "FEAR Edge Tracker: Debug Car1",
       "type": "process",
       "command": "bash",
