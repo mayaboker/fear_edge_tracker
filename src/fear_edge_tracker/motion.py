@@ -94,19 +94,30 @@ class Estimate:
 
 
 def recovery_crop(box, sigma, velocity, reference, width, height, hint=False):
-    bounds = []
+    crop, _ = recovery_geometry(box, sigma, velocity, reference, width, height, hint=hint)
+    return crop
+
+
+def recovery_geometry(box, sigma, velocity, reference, width, height, *, hint=False, retry=False):
+    bounds, forward = [], []
+    minimum = params.RECOVERY_RETRY_CROP_SCALE if retry else params.RECOVERY_MIN_CROP_SCALE
     for start, size, std, speed, ref, edge in zip(box[:2], box[2:], sigma, velocity, reference[2:], (width, height)):
         cap = max(1, int(edge*params.RECOVERY_FRAME_FRACTION))
         if hint:
             total = min(cap, size*params.RECOVERY_HINT_SCALE)
             left = start+(size-total)/2
+            forward.append(0.)
         else:
             base = min(cap, size+2*params.RECOVERY_SIGMA_MARGIN*std)
             lead = min(cap-base, abs(speed)*params.RECOVERY_LOOKAHEAD_SECONDS, size*params.RECOVERY_MAX_LEAD_SCALE)
-            total = min(cap, max(base+lead, params.RECOVERY_MIN_CROP_SCALE*ref))
+            total = min(cap, max(base+lead, minimum*ref))
             behind = 1-params.RECOVERY_TRAILING_FRACTION if speed < 0 else params.RECOVERY_TRAILING_FRACTION
             left = start-(total-size-lead)/2-lead*behind
+            forward.append(float(np.copysign(lead*(1-params.RECOVERY_TRAILING_FRACTION), speed)))
         bounds.append((max(0, min(edge, int(np.floor(left)))),
                        max(0, min(edge, min(int(np.floor(left))+cap, int(np.ceil(left+total)))))))
     (x0, x1), (y0, y1) = bounds
-    return (x0, y0, x1-x0, y1-y0) if x1 > x0 and y1 > y0 else None
+    crop = (x0, y0, x1-x0, y1-y0) if x1 > x0 and y1 > y0 else None
+    center = tuple(float(start+size/2) for start, size in zip(box[:2], box[2:]))
+    motion = (center, tuple(start+delta for start, delta in zip(center, forward)))
+    return crop, motion

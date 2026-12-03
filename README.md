@@ -9,7 +9,7 @@ Track a selected object in a video stream with one prediction per submitted fram
 ## Features
 
 - Return immutable per-frame results using capture-time Kalman prediction.
-- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations are required to resume tracking.
+- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. A substantially undersized YOLO candidate touching a crop edge triggers one wider search before handoff.
 - Replay recorded video with stepped inference, overlays, JSON Lines logs, and optional camera compensation.
 - Stage and checksum the existing VisDrone ONNX graph and PyTorch checkpoint.
 - Export FEAR-XS template and search graphs and compare the ONNX outputs with PyTorch.
@@ -105,6 +105,7 @@ Debug Car1 opens fullscreen and starts paused with the first annotated box alrea
 | Solid magenta | Actual YOLO crop on the frame searched |
 | Gray | Rejected YOLO detection |
 | Cyan | YOLO detection selected for handoff to FEAR |
+| Yellow arrow | Direction and forward padding used to place and size the YOLO crop |
 
 ### Python API
 

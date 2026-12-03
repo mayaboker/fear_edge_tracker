@@ -18,6 +18,7 @@ ESTIMATE_COLOR = (0, 0, 255)
 YOLO_COLOR = (255, 0, 255)
 REJECTED_COLOR = (160, 160, 160)
 HANDOFF_COLOR = (255, 255, 0)
+MOTION_COLOR = (0, 255, 255)
 UI_POLL_MS = 10
 
 
@@ -65,9 +66,22 @@ def label(image, text, position, color=(255, 255, 255)):
     cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, .5, color, 1)
 
 
+def draw_recovery_crop(image, crop, *, preview=False):
+    box = crop["box"]
+    if preview:
+        dashed_box(image, box, YOLO_COLOR)
+    else:
+        draw_box(image, box, YOLO_COLOR)
+    x, y, w, h = box
+    label(image, f"{crop['mode']} {w} x {h} px", (x, max(14, y-4)), YOLO_COLOR)
+    start, end = (tuple(map(round, point)) for point in crop["motion"])
+    if start != end:
+        cv2.arrowedLine(image, start, end, MOTION_COLOR, 2, tipLength=.35)
+
+
 def draw_detections(image, decision):
     for crop in decision.get("search_crops", ()):
-        draw_box(image, crop["box"], YOLO_COLOR)
+        draw_recovery_crop(image, crop)
     # Draw the selected candidate last when class hypotheses overlap.
     candidates = sorted(decision.get("candidates", ()), key=lambda item: item["reason"].startswith("selected"))
     for item in candidates:
@@ -103,16 +117,19 @@ def show_debug(image, snapshot, paused, processing, fps):
         draw_detections(display, detail)
     previewing = paused and not processing and result.status == "lost"
     if previewing:
-        for box in snapshot["previews"]:
-            color = YOLO_COLOR if snapshot["next_operation"] == "detect" else FEAR_COLOR
-            dashed_box(display, box, color)
+        if snapshot["next_operation"] == "detect":
+            for crop in snapshot["preview_crops"]:
+                draw_recovery_crop(display, crop, preview=True)
+        else:
+            for box in snapshot["previews"]:
+                dashed_box(display, box, FEAR_COLOR)
     draw_box(display, result.box, ESTIMATE_COLOR)
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
     label(display, f"Frame {result.frame_id}  {status}  Source {fps:g} FPS  {reason.replace('_', ' ')}", (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
-        legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR)))
+        legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))
     for index, (name, color) in enumerate(legend):
         label(display, name, (14+94*index, 44), color)
     if previewing and snapshot["next_operation"]:

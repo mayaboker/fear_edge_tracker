@@ -11,3 +11,5 @@
 - [0005 Replay FPS and detections](0005-replay-fps-and-detections.md) — Source FPS and YOLO candidate overlays. Implemented and verified. Commit 286218ddfe0f9df0dab4b28dfa5ac1280d543bef.
 
 - [0006 Fullscreen annotation seed](0006-fullscreen-annotation-seed.md) — Start Debug Car1 with the first annotated target. Implemented and verified. Commit 286218ddfe0f9df0dab4b28dfa5ac1280d543bef.
+
+- [0007 Recovery crop and motion overlay](0007-recovery-crop-and-motion-overlay.md) — Reject partial handoffs and explain crop placement. Implemented and verified. Commit pending.

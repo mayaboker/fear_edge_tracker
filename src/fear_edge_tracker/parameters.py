@@ -19,6 +19,12 @@ TRACKER_SCORE = .90
 # during tracking or coasting.
 MIN_PREDICTION_IOU = .50
 
+# Lower bound of the IoU band where passing the motion gate permits one coasting frame.
+COAST_MIN_PREDICTION_IOU = .45
+
+# Minimum overlap with the projected estimate for each FEAR recovery confirmation.
+RECOVERY_CONFIRMATION_IOU = .25
+
 # Number of consecutive rejected FEAR measurements that triggers loss.
 MAX_REJECTIONS = 2
 
@@ -76,6 +82,15 @@ RECOVERY_MAX_LEAD_SCALE = 2.
 # Minimum primary crop dimension as a multiple of the reference box dimension, subject to
 # clipping and the frame cap.
 RECOVERY_MIN_CROP_SCALE = 2.
+
+# Minimum crop size relative to the reference box on the one retry for a clipped candidate.
+RECOVERY_RETRY_CROP_SCALE = 3.
+
+# Distance in source pixels from a search-crop edge that counts as touching it.
+RECOVERY_EDGE_TOLERANCE_PX = 1.
+
+# A touching candidate below this fraction of reference width or height is rejected as partial.
+RECOVERY_EDGE_MIN_DIMENSION_RATIO = .60
 
 # Fraction of extra directional crop space placed behind the target. The remainder goes ahead.
 RECOVERY_TRAILING_FRACTION = .30

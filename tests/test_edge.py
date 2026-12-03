@@ -20,9 +20,16 @@ class FakeModels:
             return (40, 40, 8, 8), .99
         if mode == 3:
             return prediction, .1
+        if mode in (4, 5):
+            x, y, w, h = prediction
+            return (x + (2.8 if mode == 4 else .75*w), y, w, h), .99
         return prediction, .99
 
     def detect(self, image):
+        if image[0, 0, 0] == 6:
+            if image.shape[1] < 55:
+                return [Detection((image.shape[1]-8, 8, 8, 20), 3)]
+            return [Detection((12, 12, 20, 20), 3)]
         return [Detection((4, 4, 8, 8), 3)]
 
 
@@ -33,8 +40,8 @@ class EdgeTests(unittest.TestCase):
         self.addCleanup(self.edge.close)
         self.assertTrue(self.edge.wait_ready(5), self.edge.last_error)
 
-    def submit(self, index, mode=0, seed=None, capture=None, debug=False):
-        frame = np.full((64, 64, 3), mode, np.uint8)
+    def submit(self, index, mode=0, seed=None, capture=None, debug=False, size=64):
+        frame = np.full((size, size, 3), mode, np.uint8)
         return self.edge.submit(index, index/30 if capture is None else capture, frame, seed=seed, debug=debug)
 
     def idle(self):
@@ -106,6 +113,32 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual(outcome["decision"], "detector_correction")
         self.assertEqual(outcome["search_crops"][0]["box"], snapshot["previews"][0])
         self.assertEqual(outcome["candidates"][0]["reason"], "selected")
+
+    def test_borderline_iou_coasts_then_recovers(self):
+        self.start_seed()
+        sample = self.submit(1, 4, debug=True)
+        self.idle()
+        snapshot = self.edge.debug_snapshot(sample, 2/30)
+        self.assertEqual(snapshot["result"].status, "coasting")
+        self.assertEqual(snapshot["decision"]["reason"], "borderline_prediction_iou")
+        sample = self.submit(2, debug=True)
+        self.idle()
+        self.assertEqual(self.edge.debug_snapshot(sample, 3/30)["result"].status, "tracking")
+
+    def test_recovery_retries_clipped_candidate_and_checks_confirmation_overlap(self):
+        self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=256)
+        self.idle()
+        self.submit(1, 2, size=256)
+        self.idle()
+        self.submit(2, 6, size=256)
+        self.idle()
+        decision = self.edge.last_decision
+        self.assertEqual([crop["mode"] for crop in decision["search_crops"]], ["primary", "expanded"])
+        self.assertEqual(decision["candidates"][0]["reason"], "clipped_candidate")
+        self.assertEqual(decision["decision"], "detector_correction")
+        self.submit(3, 5, size=256)
+        self.idle()
+        self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
 
     def test_debug_freshness_loss_defers_detector(self):
         self.start_seed()

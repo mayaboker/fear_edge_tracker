@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import time
 import numpy as np
 from . import parameters as params
-from .motion import map_box, recovery_crop
+from .motion import map_box, recovery_geometry
 
 
 @dataclass
@@ -24,25 +24,68 @@ def similarity(a, b):
     return float(np.dot(a, b)/norm) if norm > 0 else -1.
 
 
-def recovery_regions(job):
+def recovery_regions(job, *, include_retry=False):
     frame = job.frame
     height, width = frame.image.shape[:2]
     box, sigma, velocity = job.estimate.geometry(frame.pose)
-    crops = [(False, recovery_crop(box, sigma, velocity, job.reference, width, height))]
+    modes = [("primary", box)]
+    if include_retry:
+        modes.append(("expanded", box))
     if job.hint is not None:
-        crops.append((True, recovery_crop(job.hint, sigma, velocity, job.reference, width, height, hint=True)))
-    return crops
+        modes.append(("hint", job.hint))
+    regions = []
+    for mode, anchor in modes:
+        crop, motion = recovery_geometry(anchor, sigma, velocity, job.reference, width, height,
+                                         hint=mode == "hint", retry=mode == "expanded")
+        if crop is not None:
+            regions.append(dict(box=crop, fallback=mode == "hint", mode=mode, motion=motion))
+    return regions
+
+
+def clipped_edges(box, crop, reference):
+    tolerance = params.RECOVERY_EDGE_TOLERANCE_PX
+    minimum = params.RECOVERY_EDGE_MIN_DIMENSION_RATIO
+    edges = []
+    for start, size, extent, ref in zip(box[:2], box[2:], crop[2:], reference[2:]):
+        trailing = extent-start-size
+        if size < ref*minimum and min(start, trailing) <= tolerance:
+            edges.append(-1 if start < trailing else 1)
+        else:
+            edges.append(0)
+    return tuple(edges)
+
+
+def expand_toward_edges(region, primary, edges, width, height):
+    x, y, w, h = region["box"]
+    starts = []
+    for start, size, before, prior_size, direction, limit in zip(
+        (x, y), (w, h), primary[:2], primary[2:], edges, (width, height)
+    ):
+        if direction > 0:
+            start = before
+        elif direction < 0:
+            start = before+prior_size-size
+        starts.append(max(0, min(start, limit-size)))
+    return dict(region, box=(*starts, w, h), clipped_edges=edges)
 
 
 def detect(backend, job, templates, appearance, gap):
     frame = job.frame
-    crops = recovery_regions(job)
+    regions = recovery_regions(job, include_retry=True)
     diagnostics, attempted = [], []
     inverse = np.linalg.inv(frame.pose)
-    for fallback, crop in crops:
-        if crop is None:
-            continue
-        attempted.append(dict(box=crop, fallback=fallback))
+    clipped = None
+    for region in regions:
+        crop, fallback, mode = region["box"], region["fallback"], region["mode"]
+        if mode == "expanded":
+            if clipped is None:
+                continue
+            region = expand_toward_edges(region, attempted[-1]["box"], clipped[1],
+                                         frame.image.shape[1], frame.image.shape[0])
+            crop = region["box"]
+            if crop == attempted[-1]["box"]:
+                continue
+        attempted.append(region)
         x, y, w, h = crop
         eligible = []
         for detection in backend.detect(frame.image[y:y+h, x:x+w]):
@@ -50,10 +93,16 @@ def detect(backend, job, templates, appearance, gap):
             candidate = (dx+x, dy+y, dw, dh)
             rw, rh = job.reference[2:]
             record = dict(box=candidate, score=detection.score, class_id=detection.class_id,
-                          fallback=fallback)
+                          fallback=fallback, crop_mode=mode)
             diagnostics.append(record)
             if detection.class_id != frame.class_id:
                 record["reason"] = "class_mismatch"
+                continue
+            edges = clipped_edges(detection.box, crop, job.reference)
+            if any(edges):
+                record.update(reason="clipped_candidate", clipped_edges=edges)
+                if mode == "primary" and (clipped is None or detection.score > clipped[0]):
+                    clipped = (detection.score, edges)
                 continue
             limit = params.RECOVERY_MAX_SIZE_RATIO
             if not (1/limit <= dw/rw <= limit and 1/limit <= dh/rh <= limit
@@ -81,7 +130,7 @@ def detect(backend, job, templates, appearance, gap):
             if len(matches) == 1 and matches[0][2] >= params.CONFIDENCE_FALLBACK_SCORE:
                 matches[0][-1]["reason"] = "selected_confidence_fallback"
                 return dict(info, box=matches[0][3], template=False, reset=False)
-    return dict(box=None, candidates=diagnostics, search_crop=crops[-1][1], search_crops=attempted)
+    return dict(box=None, candidates=diagnostics, search_crop=attempted[-1]["box"] if attempted else None, search_crops=attempted)
 
 
 def run_worker(connection, factory, appearance, gap):

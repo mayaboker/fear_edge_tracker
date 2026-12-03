@@ -203,7 +203,7 @@ class EdgeTracker:
             estimate = self._estimate
             status = "stalled" if self._stalled else self._status
             view = replace(result, status=status)
-            next_operation, previews = None, []
+            next_operation, previews, preview_crops = None, [], []
             if estimate is not None:
                 box, sigma, _ = estimate.predict(frame.time).geometry(frame.pose)
                 view = replace(view, box=box, position_std=sigma, measurement_frame=self._measurement,
@@ -214,14 +214,16 @@ class EdgeTracker:
                     if next_operation == "detect":
                         job = Job(0, frame, next_operation, planned, self._reference, self._template,
                                   self._trusted, self._fresh_hint(next_capture_time))
-                        previews = [box for _, box in recovery_regions(job) if box is not None]
+                        preview_crops = recovery_regions(job)
+                        previews = [crop["box"] for crop in preview_crops]
                     else:
                         previews = [planned.geometry(frame.pose)[0]]
             detail = self._last_decision
             if detail is not None and (detail["target_id"], detail["frame_id"]) != (frame.target, frame.id):
                 detail = None
             return dict(result=view, decision=detail, loss=self._debug_loss,
-                        next_operation=next_operation, previews=previews, class_id=frame.class_id)
+                        next_operation=next_operation, previews=previews, preview_crops=preview_crops,
+                        class_id=frame.class_id)
 
     def _next_mode(self):
         return "detect" if self._status == "lost" and self._detector_turn else "track"
@@ -302,13 +304,16 @@ class EdgeTracker:
         if box is not None:
             response["prediction_iou"] = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
             response["motion_distance"] = job.estimate.distance_squared(stabilized)
-        if score_ok and not lost and response["prediction_iou"] < params.MIN_PREDICTION_IOU:
+        motion_ok = score_ok and response["motion_distance"] <= params.MOTION_GATE
+        overlap = response.get("prediction_iou", 0.)
+        borderline = not lost and motion_ok and params.COAST_MIN_PREDICTION_IOU <= overlap < params.MIN_PREDICTION_IOU
+        if score_ok and not lost and overlap < params.MIN_PREDICTION_IOU and not borderline:
             self._hint = None
             self._lost()
             return "tracker_prediction_iou_low"
-        motion_ok = score_ok and response["motion_distance"] <= params.MOTION_GATE
-        recovery_ok = age <= self._freshness and response.get("appearance", -1.) >= self._appearance
-        if not motion_ok or (lost and not recovery_ok):
+        recovery_ok = (age <= self._freshness and response.get("appearance", -1.) >= self._appearance
+                       and overlap >= params.RECOVERY_CONFIRMATION_IOU)
+        if not motion_ok or borderline or (lost and not recovery_ok):
             if not lost and score_ok and not motion_ok:
                 self._hint = (job.frame.time, box)
             self._rejections += 1
@@ -316,13 +321,20 @@ class EdgeTracker:
             response["reason"] = (
                 "inference_error" if "error" in response else
                 "invalid_box" if box is None else "low_confidence" if not score_ok else
-                "motion_gate_failed" if not motion_ok else "stale_confirmation" if age > self._freshness else
-                "appearance_below_threshold"
+                "motion_gate_failed" if not motion_ok else "borderline_prediction_iou" if borderline else
+                "stale_confirmation" if age > self._freshness else
+                "recovery_iou_low" if overlap < params.RECOVERY_CONFIRMATION_IOU else "appearance_below_threshold"
             )
+            if borderline:
+                response["coast_iou_threshold"] = params.COAST_MIN_PREDICTION_IOU
+            if lost:
+                response["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
             if lost or self._rejections >= params.MAX_REJECTIONS:
                 self._lost()
             else:
                 self._set_status("coasting")
+            if borderline:
+                return "tracker_prediction_iou_low"
             return "low_score_or_invalid" if not score_ok else "motion_gate_failed" if not motion_ok else "confirmation_rejected"
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
