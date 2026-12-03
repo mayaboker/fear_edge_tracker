@@ -41,3 +41,5 @@
 - [0020 Project architecture document](0020-project-architecture-doc.md) — Explain the library and data flow. Implemented and verified. Commit pending.
 
 - [0021 Continuous replay overlay](0021-continuous-replay-overlay.md) — Show the raw FEAR box and continue playback through loss. Implemented and verified. Commit pending.
+
+- [0022 Kalman process noise A/B](0022-kalman-process-noise-ab.md) — Compare center process noise on Car1 and Car9. Evaluated, existing default retained. Commit pending.
