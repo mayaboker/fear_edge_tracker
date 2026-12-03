@@ -147,6 +147,7 @@ Run `verify --onnx-only` to validate model graphs and check finite inference out
 
 ## Documentation
 
+- [Project overview and library block diagram](docs/architecture.md)
 - [Implementation plan](plans/edge-tracker-library-plan.md)
 - [Model manifest](models/manifest.json)
 - [README template](.agents/skills/maintain-readme/references/readme-template.md)
