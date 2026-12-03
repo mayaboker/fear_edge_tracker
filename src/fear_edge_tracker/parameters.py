@@ -142,7 +142,7 @@ INITIAL_VELOCITY_VARIANCE = (2500., 2500., 2.)
 CAMERA_COMPENSATION = True
 
 # Maximum number of camera motion samples processed per capture second.
-CAMERA_MAX_RATE_HZ = 12
+CAMERA_MAX_RATE_HZ = 15
 
 # Largest capture-time gap allowed between frames used to fit camera motion.
 CAMERA_MAX_GAP_SECONDS = .250
