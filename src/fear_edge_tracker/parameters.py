@@ -139,7 +139,7 @@ INITIAL_VELOCITY_VARIANCE = (2500., 2500., 2.)
 
 # Background camera motion compensation.
 # Enable background camera motion estimation and stabilized tracking by default.
-CAMERA_COMPENSATION = False
+CAMERA_COMPENSATION = True
 
 # Maximum number of camera motion samples processed per capture second.
 CAMERA_MAX_RATE_HZ = 12
