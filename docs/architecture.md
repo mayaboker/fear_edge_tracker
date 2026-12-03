@@ -45,6 +45,51 @@ flowchart LR
     COMMIT -.-> LOG
 ```
 
+## Tracking and recovery data flow
+
+The [frame inbox](../src/fear_edge_tracker/pipeline.py) protects a waiting seed and keeps the newest ordinary frame. The application uses one job planner for dispatch and debug previews. A preview projects to the next retained timestamp using the latest completed camera pose. Dispatch uses the pose attached to the actual frame and consumes any one-shot recovery anchor.
+
+The replay example applies the frame stride before submission. Each retained frame keeps its source ID and timestamp and produces a result immediately. The inference worker takes the newest pending frame when it is ready.
+
+```mermaid
+flowchart LR
+    VIDEO["Camera or recorded video"] --> INGRESS["Frame ID and capture time"]
+    SEED["Selected box and class"] --> INGRESS
+    INGRESS -.-> SLOT["Latest frame for camera motion"]
+    SLOT --> CAMERA["Optional background camera motion"]
+    CAMERA --> POSE["Latest completed pose"]
+    POSE -.->|"Attach without waiting"| INGRESS
+
+    INGRESS --> PUBLISH["Predict and project at submitted frame time"]
+    PUBLISH --> RESULT["TrackingResult"]
+    INGRESS --> INBOX["Protected seed or latest pending frame"]
+    INBOX --> JOB["Plan one inference job"]
+    JOB -->|"Seed"| TEMPLATE["Initialize FEAR template"]
+    JOB -->|"Track or confirm"| FEAR["FEAR-XS"]
+    JOB -->|"YOLO recovery turn"| CROP["Directional recovery crop at frame K"]
+    CROP --> YOLO["VisDrone YOLO"]
+    YOLO --> MAP["Map detections to full-frame coordinates"]
+    MAP --> GATES["Check class, size, and identity"]
+    FEAR --> VALIDATE
+    VALIDATE -->|"FEAR result"| CHECK{"FEAR decision"}
+    CHECK -->|"Accepted"| STABILIZE["Validate result for the current selection and history window"]
+    CHECK -->|"Rejected"| LOSS["Coast or enter recovery"]
+    PUBLISH -.->|"Measurement expired"| LOSS
+    LOSS -.->|"When lost, select recovery job"| JOB
+    GATES -->|"Accepted detection"| VALIDATE
+    GATES -.->|"No match, continue recovery"| JOB
+    TEMPLATE --> VALIDATE
+    VALIDATE -->|"Seed or YOLO"| STABILIZE["Map accepted box with inverse pose K"]
+    STABILIZE --> STATE["Commit Kalman state at capture time K"]
+    STATE --> PUBLISH
+    STATE --> SEARCH["Predict and project for the next inference frame"]
+    SEARCH --> JOB
+```
+
+The seed path initializes the filter. Once tracking starts, a low FEAR score, a jump with an appearance drop, repeated rejections, or measurement expiration can trigger recovery. YOLO guides the next FEAR search. Fresh FEAR confirmations return the output to `tracking`.
+
+The [NanoTracker pipeline reference](https://github.com/robobe/nano_tracker/blob/main/docs/edge-video-tracking-pipeline-plan.md) uses the same publication, camera pose, inference, and correction paths. Its normal tracker decision includes a motion gate and an immediate low-IoU loss trigger. FEAR uses its confidence threshold and jump-with-appearance-drop check during normal tracking. Recovery can use a FEAR-derived anchor and applies replay stride scaling to the crop. The history window bounds delayed results, and the single worker commits them in order.
+
 ## Frame and measurement flow
 
 1. The application submits a `uint8` BGR image with an increasing frame ID and capture timestamp in seconds. To select a target, include a `Detection` with the class ID and full-frame `(x, y, width, height)` box on the matching frame.
@@ -64,15 +109,15 @@ flowchart LR
 
 Normal tracking accepts valid FEAR boxes that meet the confidence threshold. IoU with the prediction and motion distance are recorded for diagnostics. With the default low-score trigger enabled, a valid FEAR result below the threshold enters `lost` and schedules YOLO on the next eligible frame. Repeated invalid inference results or an expired measurement can also cause loss. A sudden jump combined with an appearance drop rejects the FEAR box before updating Kalman and starts an appearance-verified YOLO search from the last accepted FEAR box.
 
-[The recovery worker](../src/fear_edge_tracker/worker.py) first tries a crop around the FEAR box that triggered a low-score loss, when it is still fresh. It estimates direction from consecutive overlapping FEAR boxes and uses that direction to allocate crop padding. The regular Kalman crop uses predicted position, velocity, and uncertainty. A clipped detection can trigger an expanded crop, and two consistent weak FEAR boxes can supply a fallback search hint. All crops are bounded by the frame dimensions and the configured cap.
+[The recovery worker](../src/fear_edge_tracker/worker.py) first tries a crop around the FEAR box that triggered a low-score loss, when it is still fresh. It estimates direction from consecutive overlapping FEAR boxes and uses that direction to allocate crop padding. The regular Kalman crop uses predicted position, velocity, and uncertainty. A clipped detection can trigger an expanded crop, and two consistent weak FEAR boxes can supply a fallback search hint. The configured crop cap applies before replay scaling. The final crop fits inside the frame.
 
 YOLO candidates are checked for class, size, appearance, and ambiguity. An appearance-verified handoff re-anchors Kalman to the detected box with zero velocity. The confidence-only fallback requires motion consistency and applies a weighted correction. The public state stays `lost` until two fresh FEAR confirmations pass their confidence, appearance, and recovery overlap checks.
 
 ## Running and tuning
 
-- **Replay Car1** and **Replay Car9** propose a YOLO target on the first frame. Press **Space** to confirm it and play at the source video cadence. The latest-frame queue can skip inference on intermediate frames. Replay shows the latest FEAR box with its source frame and continues playing during recovery.
+- **Replay Car1** and **Replay Car9** propose a YOLO target on the first frame. Press **Space** to confirm it and play at the source video rate divided by the replay stride. The latest-frame queue can skip inference on intermediate frames. Replay shows the latest FEAR box with its source frame and continues playing during recovery.
 - **Debug Car1** starts from the first local annotation, processes one frame at a time, and pauses on loss. Press **N** to step or **Space** to resume. The view shows the raw FEAR box, Kalman estimate, YOLO search areas, candidate detections, and the motion-padding arrow.
 - Edit [`parameters.py`](../src/fear_edge_tracker/parameters.py) before launch to tune confidence, recovery crops, Kalman noise, and camera compensation. The configuration comments identify values that must match the exported models.
-- Use the [README](../README.md) for installation and [model preparation](../scripts/prepare_models.py). The physical RK3588 deployment has yet to be verified in this project. Car1 annotations are available locally, but frame alignment beyond the initial seed must be verified before scoring identity or IoU.
+- Use the [README](../README.md) for installation and [model preparation](../scripts/prepare_models.py). Car1 hardware replay has been verified on a Radxa RK3588 using the RKNN backend. Car1 annotations are available locally, but frame alignment beyond the initial seed must be verified before scoring identity or IoU.
 
 [VS Code task definitions](../.vscode/tasks.json) · [Replay example](../examples/video_demo.py) · [Model manifest](../models/manifest.json)

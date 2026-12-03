@@ -59,3 +59,5 @@
 - [0029 Car1 RKNN simulator replay](0029-car1-rknn-simulator-replay.md) — Add source-paced simulator playback. Implemented and verified. Commit pending.
 
 - [0030 Half-rate replay input](0030-half-rate-replay-input.md) — Select replay input at full, half, third, or quarter source cadence. Implemented and verified. Commit pending.
+
+- [0031 Pipeline data flow](0031-pipeline-data-flow.md) — Separate ingress, scheduling, and measurement commit while preserving FEAR behavior. Implemented. Hardware verification pending. Commit pending.

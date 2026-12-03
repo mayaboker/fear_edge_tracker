@@ -1,7 +1,7 @@
 """Frame publication, selection state, and inference supervision."""
 from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from math import hypot, isfinite
 import multiprocessing as mp
 from threading import Condition, Thread
@@ -10,6 +10,7 @@ import numpy as np
 
 from . import parameters as params
 from .motion import Estimate, clip, iou, map_box, observation
+from .pipeline import Frame, InferenceInbox
 from .types import Detection, InferenceBackend, TrackingResult
 from .worker import Job, recovery_regions, run_worker
 
@@ -17,19 +18,6 @@ def _sample_fps(samples, now):
     samples.append(now)
     elapsed = samples[-1]-samples[0]
     return (len(samples)-1)/elapsed if elapsed > 0 else None
-
-
-@dataclass
-class Frame:
-    id: int
-    time: float
-    image: np.ndarray
-    seed: Detection | None
-    target: int
-    class_id: int | None
-    pose: np.ndarray
-    pose_frame: int | None
-    pose_time: float | None
 
 
 class EdgeTracker:
@@ -88,7 +76,8 @@ class EdgeTracker:
     def _reset(self):
         self._kalman_publication_times.clear()
         self._target += 1
-        self._seed = self._pending = self._estimate = self._measurement = None
+        self._inbox = InferenceInbox()
+        self._estimate = self._measurement = None
         self._reference = self._template = self._trusted = self._class_id = None
         self._weak_observation = self._weak_hint = None
         self._last_fear_box = self._fear_search_anchor = self._jump_anchor = None
@@ -186,12 +175,12 @@ class EdgeTracker:
                     self._debug_loss = dict(reason="measurement_timeout", age=result.measurement_age,
                                             freshness_threshold=self._freshness)
                     self._emit("debug_loss", frame_id=frame_id, target_id=packet.target, **self._debug_loss)
-            if seed is not None:
-                self._seed = packet
-            elif self._class_id is not None and not self._stalled and not (debug and self._debug_loss):
-                if self._pending is not None:
-                    self._emit("pending_frame_replaced", frame_id=self._pending.id, replacement=frame_id)
-                self._pending = packet
+            if seed is not None or (
+                self._class_id is not None and not self._stalled and not (debug and self._debug_loss)
+            ):
+                replaced = self._inbox.offer(packet)
+                if replaced is not None:
+                    self._emit("pending_frame_replaced", frame_id=replaced.id, replacement=frame_id)
             if self._camera is not None and not self._stalled:
                 self._camera.offer(packet, seed.box if seed is not None else result.box)
             self._emit("result_published", pose_frame=pose_frame,
@@ -243,18 +232,18 @@ class EdgeTracker:
                 view = replace(view, box=box, position_std=sigma, measurement_frame=self._measurement,
                                measurement_age=frame.time-estimate.time)
                 if status != "stalled":
-                    next_operation = self._next_mode()
-                    planned = estimate.predict(next_capture_time)
+                    pose, pose_frame, pose_time = (
+                        self._camera.pose() if self._camera else (frame.pose, frame.pose_frame, frame.pose_time)
+                    )
+                    preview_frame = replace(frame, time=next_capture_time, seed=None,
+                                            pose=pose, pose_frame=pose_frame, pose_time=pose_time)
+                    job = self._plan_job(preview_frame, 0)
+                    next_operation = job.mode
                     if next_operation == "detect":
-                        hint = self._fresh_hint(next_capture_time, frame.pose)
-                        job = Job(0, frame, next_operation, planned, self._reference, self._template,
-                                  self._trusted, hint,
-                                  self._fear_search_region(next_capture_time, frame.pose), self._jump_anchor is not None,
-                                  recovery_crop_scale=self._recovery_crop_scale)
                         preview_crops = recovery_regions(job)
                         previews = [crop["box"] for crop in preview_crops]
                     else:
-                        previews = [planned.geometry(frame.pose)[0]]
+                        previews = [job.estimate.geometry(preview_frame.pose)[0]]
             detail = self._last_decision
             if detail is not None and (detail["target_id"], detail["frame_id"]) != (frame.target, frame.id):
                 detail = None
@@ -312,26 +301,26 @@ class EdgeTracker:
             self._weak_hint = (capture_time, box)
             response["recovery_hint_qualified"] = True
 
+    def _plan_job(self, frame, job_id):
+        """Build a job from committed state without consuming any recovery inputs."""
+        mode = "seed" if frame.seed is not None else self._next_mode()
+        prediction = None if mode == "seed" else self._estimate.predict(frame.time)
+        hint = self._fresh_hint(frame.time, frame.pose)
+        fear_search = self._fear_search_region(frame.time, frame.pose) if mode == "detect" else None
+        return Job(job_id, frame, mode, prediction, self._reference, self._template,
+                   self._trusted, hint, fear_search, self._jump_anchor is not None,
+                   recovery_crop_scale=self._recovery_crop_scale)
+
     def _take(self):
         if self._stalled or not self._ready or self._active is not None:
             return None
-        if self._seed is not None:
-            frame, self._seed = self._seed, None
-            mode, prediction = "seed", None
-        elif self._pending is not None and self._estimate is not None:
-            frame, self._pending = self._pending, None
-            prediction = self._estimate.predict(frame.time)
-            mode = self._next_mode()
-        else:
+        frame = self._inbox.take(initialized=self._estimate is not None)
+        if frame is None:
             return None
         self._serial += 1
-        hint = self._fresh_hint(frame.time, frame.pose)
-        fear_search = self._fear_search_region(frame.time, frame.pose) if mode == "detect" else None
-        if mode == "detect":
+        self._active = self._plan_job(frame, self._serial)
+        if self._active.mode == "detect":
             self._fear_search_anchor = None
-        self._active = Job(self._serial, frame, mode, prediction, self._reference,
-                           self._template, self._trusted, hint, fear_search, self._jump_anchor is not None,
-                           recovery_crop_scale=self._recovery_crop_scale)
         return self._active
 
     def _commit(self, job, response):
@@ -461,9 +450,9 @@ class EdgeTracker:
 
     def drop_pending(self):
         with self._condition:
-            if self._pending is not None:
-                self._emit("pending_frame_dropped", frame_id=self._pending.id)
-                self._pending = None
+            dropped = self._inbox.drop_pending()
+            if dropped is not None:
+                self._emit("pending_frame_dropped", frame_id=dropped.id)
             self._condition.notify_all()
 
     def wait_ready(self, timeout: float | None = None) -> bool:
@@ -478,8 +467,7 @@ class EdgeTracker:
         with self._condition:
             return self._condition.wait_for(
                 lambda: self._closed or self._stalled or (self._ready and
-                    self._active is None and self._seed is None and
-                    (self._pending is None or self._estimate is None)),
+                    self._active is None and not self._inbox.has_work(initialized=self._estimate is not None)),
                 timeout=timeout,
             )
 

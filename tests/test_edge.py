@@ -1,6 +1,6 @@
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -103,6 +103,23 @@ class EdgeTests(unittest.TestCase):
             self.assertEqual(self.submit(frame).measurement_frame, 0)
         self.idle()
         self.assertEqual(self.submit(8).measurement_frame, 7)
+
+    def test_delayed_measurement_uses_the_pose_attached_at_submission(self):
+        self.start_seed()
+        source_pose = np.eye(3)
+        source_pose[0, 2] = 5
+        newer_pose = np.eye(3)
+        newer_pose[0, 2] = 15
+        camera = Mock()
+        camera.pose.return_value = (source_pose, 0, 0.)
+        with patch.object(self.edge, "_camera", camera):
+            self.submit(1, mode=1)
+            camera.pose.return_value = (newer_pose, 1, 1/30)
+            self.idle()
+            result = self.submit(2)
+            self.idle()
+        self.assertEqual(result.measurement_frame, 1)
+        np.testing.assert_allclose(result.box, (27, 12, 8, 8))
 
     def test_recovery_requires_two_fresh_confirmations(self):
         self.start_seed()
@@ -224,6 +241,8 @@ class EdgeTests(unittest.TestCase):
         self.idle()
         snapshot = self.edge.debug_snapshot(sample, 3/30)
         crop = snapshot["preview_crops"][0]
+        repeated = self.edge.debug_snapshot(sample, 3/30)
+        self.assertEqual(repeated["preview_crops"], snapshot["preview_crops"])
         self.assertEqual(crop["mode"], "fear_low_score")
         self.assertEqual(crop["motion"][0], (18., 16.))
         self.assertGreater(crop["motion"][1][0], crop["motion"][0][0])
