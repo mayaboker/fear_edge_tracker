@@ -13,7 +13,17 @@ HISTORY_SECONDS = 1.
 STALL_SECONDS = 10.
 
 # Minimum FEAR confidence in [0, 1] for accepting a tracking measurement.
-TRACKER_SCORE = .90
+TRACKER_SCORE = .80
+
+# Schedule YOLO on the next eligible frame after one valid below-threshold FEAR result.
+# Set False to use MAX_REJECTIONS for low scores during normal tracking.
+LOW_FEAR_SCORE_TRIGGERS_YOLO = True
+
+# Maximum capture-time gap in seconds for estimating FEAR velocity and using its low-score crop anchor.
+FEAR_SEARCH_MOTION_MAX_GAP_SECONDS = .25
+
+# Minimum IoU between consecutive stabilized FEAR boxes before using their center displacement as velocity.
+FEAR_SEARCH_MOTION_MIN_IOU = .20
 
 # Set False to skip tracker–prediction IoU as a coasting or loss trigger during normal tracking.
 # Recovery confirmations still use RECOVERY_CONFIRMATION_IOU.
@@ -71,6 +81,21 @@ RECOVERY_FRAME_FRACTION = .35
 
 # Width and height multiplier for the fallback crop around a recent rejected FEAR box.
 RECOVERY_HINT_SCALE = 1.5
+
+# Minimum FEAR confidence for a rejected box to serve as search evidence below TRACKER_SCORE.
+RECOVERY_WEAK_HINT_SCORE = .75
+
+# Minimum cosine similarity to the trusted template for each low-confidence hint observation.
+RECOVERY_WEAK_HINT_APPEARANCE = .75
+
+# Minimum overlap between the two rejected FEAR boxes in stabilized coordinates.
+RECOVERY_WEAK_HINT_IOU = .45
+
+# Maximum age in capture seconds for a weak hint and maximum gap between its observations.
+RECOVERY_WEAK_HINT_SECONDS = .25
+
+# Width and height multiplier for the YOLO crop around a qualified low-confidence FEAR hint.
+RECOVERY_WEAK_HINT_SCALE = 3.
 
 # Number of position standard deviations to pad on each side of the primary crop, subject to its
 # frame cap.

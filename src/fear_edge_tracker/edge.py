@@ -8,7 +8,7 @@ from time import monotonic
 import numpy as np
 
 from . import parameters as params
-from .motion import Estimate, clip, iou, map_box
+from .motion import Estimate, clip, iou, map_box, observation
 from .types import Detection, InferenceBackend, TrackingResult
 from .worker import Job, recovery_regions, run_worker
 
@@ -71,6 +71,8 @@ class EdgeTracker:
         self._target += 1
         self._seed = self._pending = self._estimate = self._measurement = None
         self._reference = self._template = self._trusted = self._hint = self._class_id = None
+        self._weak_observation = self._weak_hint = None
+        self._last_fear_box = self._fear_search_anchor = None
         self._rejections = self._confirmations = 0
         self._detector_turn = True
         self._last_decision = None
@@ -212,8 +214,10 @@ class EdgeTracker:
                     next_operation = self._next_mode()
                     planned = estimate.predict(next_capture_time)
                     if next_operation == "detect":
+                        hint, weak_hint = self._fresh_hint(next_capture_time, frame.pose)
                         job = Job(0, frame, next_operation, planned, self._reference, self._template,
-                                  self._trusted, self._fresh_hint(next_capture_time))
+                                  self._trusted, hint, weak_hint,
+                                  self._fear_search_region(next_capture_time, frame.pose))
                         preview_crops = recovery_regions(job)
                         previews = [crop["box"] for crop in preview_crops]
                     else:
@@ -228,10 +232,51 @@ class EdgeTracker:
     def _next_mode(self):
         return "detect" if self._status == "lost" and self._detector_turn else "track"
 
-    def _fresh_hint(self, capture_time):
+    def _fresh_hint(self, capture_time, pose):
+        if self._weak_hint is not None and capture_time-self._weak_hint[0] <= params.RECOVERY_WEAK_HINT_SECONDS:
+            return map_box(self._weak_hint[1], pose), True
         if self._hint is not None and capture_time-self._hint[0] <= self._history:
-            return self._hint[1]
+            return self._hint[1], False
+        return None, False
+
+    def _fear_search_region(self, capture_time, pose):
+        if self._fear_search_anchor is None:
+            return None
+        time, box, velocity = self._fear_search_anchor
+        if capture_time-time > params.FEAR_SEARCH_MOTION_MAX_GAP_SECONDS:
+            return None
+        projected_velocity = pose[:2, :2] @ velocity if velocity is not None else None
+        return map_box(box, pose), projected_velocity
+
+    def _remember_fear_box(self, capture_time, box):
+        previous, self._last_fear_box = self._last_fear_box, None
+        if box is None:
+            return None
+        self._last_fear_box = (capture_time, box)
+        if previous is None:
+            return None
+        elapsed = capture_time-previous[0]
+        if (0 < elapsed <= params.FEAR_SEARCH_MOTION_MAX_GAP_SECONDS
+                and iou(previous[1], box) >= params.FEAR_SEARCH_MOTION_MIN_IOU):
+            return (observation(box)[:2]-observation(previous[1])[:2])/elapsed
         return None
+
+    def _remember_weak_hint(self, job, response, box):
+        previous, self._weak_observation = self._weak_observation, None
+        if (box is None or not params.RECOVERY_WEAK_HINT_SCORE <= response.get("score", 0.) < self._score
+                or response.get("appearance", -1.) < params.RECOVERY_WEAK_HINT_APPEARANCE):
+            return
+        capture_time = job.frame.time
+        self._weak_observation = (capture_time, box)
+        if previous is None or capture_time-previous[0] > params.RECOVERY_WEAK_HINT_SECONDS:
+            return
+        prior_box = previous[1]
+        center = observation(box)[:2]
+        travel = center-observation(prior_box)[:2]
+        offset = center-job.estimate.state[:2]
+        if iou(box, prior_box) >= params.RECOVERY_WEAK_HINT_IOU and travel @ offset > 0:
+            self._weak_hint = (capture_time, box)
+            response["recovery_hint_qualified"] = True
 
     def _take(self):
         if self._stalled or not self._ready or self._active is not None:
@@ -246,9 +291,12 @@ class EdgeTracker:
         else:
             return None
         self._serial += 1
-        hint = self._fresh_hint(frame.time)
+        hint, weak_hint = self._fresh_hint(frame.time, frame.pose)
+        fear_search = self._fear_search_region(frame.time, frame.pose) if mode == "detect" else None
+        if mode == "detect":
+            self._fear_search_anchor = None
         self._active = Job(self._serial, frame, mode, prediction, self._reference,
-                           self._template, self._trusted, hint)
+                           self._template, self._trusted, hint, weak_hint, fear_search)
         return self._active
 
     def _commit(self, job, response):
@@ -278,6 +326,8 @@ class EdgeTracker:
             self._hint = None
             if box is None:
                 return "no_match"
+            self._weak_observation = self._weak_hint = None
+            self._last_fear_box = None
             self._estimate = (Estimate.seed(frame.time, stabilized) if response["reset"]
                               else job.estimate.correct(stabilized))
             self._measurement = frame.id
@@ -302,6 +352,8 @@ class EdgeTracker:
                         tracker_iou_loss_enabled=params.ENABLE_TRACKER_IOU_LOSS,
                         fear_motion_gate_enabled=params.ENABLE_FEAR_MOTION_GATE,
                         freshness_threshold=self._freshness, age=age)
+        self._remember_weak_hint(job, response, stabilized)
+        fear_velocity = self._remember_fear_box(job.frame.time, stabilized)
         score_ok = box is not None and response.get("score", 0.) >= self._score
         if box is not None:
             response["prediction_iou"] = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
@@ -334,7 +386,11 @@ class EdgeTracker:
                 response["coast_iou_threshold"] = params.COAST_MIN_PREDICTION_IOU
             if lost:
                 response["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
-            if lost or self._rejections >= params.MAX_REJECTIONS:
+            early_yolo = (params.LOW_FEAR_SCORE_TRIGGERS_YOLO and response["reason"] == "low_confidence"
+                          and isfinite(response.get("score", float("nan"))))
+            if early_yolo:
+                self._fear_search_anchor = (job.frame.time, stabilized, fear_velocity)
+            if lost or early_yolo or self._rejections >= params.MAX_REJECTIONS:
                 self._lost()
             else:
                 self._set_status("coasting")
@@ -344,7 +400,7 @@ class EdgeTracker:
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
         self._rejections = 0
-        self._hint = None
+        self._hint = self._weak_observation = self._weak_hint = None
         if lost:
             self._confirmations += 1
             if self._confirmations < params.CONFIRMATIONS:

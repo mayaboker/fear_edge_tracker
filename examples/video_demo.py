@@ -47,22 +47,25 @@ def draw_box(image, box, color, thickness=2):
         cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
-def status_line(frame_id, fps, status, reason=""):
+def status_line(frame_id, fps, status, reason="", score=None):
     reason = reason.replace("_", " ")
-    return f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  {reason:28s}  |  {status}"
+    confidence = f"{score:.3f}" if score is not None and isfinite(score) else "-"
+    return f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}"
 
 
 def show(image, result, decision, fps):
     display = image.copy()
-    reason = ""
+    reason, score = "", None
     if decision is not None and (decision["target_id"], decision["frame_id"]) == (result.target_id, result.frame_id):
         if decision["engine"] == "detect":
             draw_detections(display, decision)
         else:
             draw_box(display, decision.get("box"), FEAR_COLOR)
+            if decision["engine"] == "track":
+                score = decision.get("score")
         reason = decision["decision"]
     draw_box(display, result.box, ESTIMATE_COLOR)
-    label(display, status_line(result.frame_id, fps, result.status, reason), (14, 28))
+    label(display, status_line(result.frame_id, fps, result.status, reason, score), (14, 28))
     cv2.imshow(WINDOW, display)
 
 
@@ -78,7 +81,8 @@ def draw_recovery_crop(image, crop, *, preview=False):
     else:
         draw_box(image, box, YOLO_COLOR)
     x, y, w, h = box
-    label(image, f"{crop['mode']} {w} x {h} px", (x, max(14, y-4)), YOLO_COLOR)
+    name = crop["mode"].replace("_", " ")
+    label(image, f"{name} {w} x {h} px", (x, max(14, y-4)), YOLO_COLOR)
     start, end = (tuple(map(round, point)) for point in crop["motion"])
     if start != end:
         cv2.arrowedLine(image, start, end, MOTION_COLOR, 2, tipLength=.35)
@@ -131,7 +135,8 @@ def show_debug(image, snapshot, paused, processing, fps):
     draw_box(display, result.box, ESTIMATE_COLOR)
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
-    label(display, status_line(result.frame_id, fps, status, reason), (14, 22))
+    score = detail.get("score") if engine == "track" else None
+    label(display, status_line(result.frame_id, fps, status, reason, score), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))

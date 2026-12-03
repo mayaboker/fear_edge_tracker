@@ -16,6 +16,8 @@ class Job:
     template_id: int | None
     trusted_id: int | None
     hint: object
+    weak_hint: bool = False
+    fear_search: object = None
 
 
 def similarity(a, b):
@@ -28,17 +30,22 @@ def recovery_regions(job, *, include_retry=False):
     frame = job.frame
     height, width = frame.image.shape[:2]
     box, sigma, velocity = job.estimate.geometry(frame.pose)
-    modes = [("primary", box)]
+    modes = [("primary", box, velocity)]
+    if job.fear_search is not None:
+        anchor, measured_velocity = job.fear_search
+        modes.insert(0, ("fear_low_score", anchor, (0., 0.) if measured_velocity is None else measured_velocity))
     if include_retry:
-        modes.append(("expanded", box))
+        modes.append(("expanded", box, velocity))
     if job.hint is not None:
-        modes.append(("hint", job.hint))
+        modes.append(("weak_fear_hint" if job.weak_hint else "hint", job.hint, (0., 0.)))
     regions = []
-    for mode, anchor in modes:
-        crop, motion = recovery_geometry(anchor, sigma, velocity, job.reference, width, height,
-                                         hint=mode == "hint", retry=mode == "expanded")
+    for mode, anchor, direction in modes:
+        crop, motion = recovery_geometry(anchor, sigma, direction, job.reference, width, height,
+                                         hint=mode == "hint", retry=mode == "expanded",
+                                         weak_hint=mode == "weak_fear_hint")
         if crop is not None:
-            regions.append(dict(box=crop, fallback=mode == "hint", mode=mode, motion=motion))
+            regions.append(dict(box=crop, fallback=mode in ("fear_low_score", "hint", "weak_fear_hint"),
+                                mode=mode, motion=motion, velocity_px_per_s=tuple(map(float, direction))))
     return regions
 
 
@@ -85,6 +92,8 @@ def detect(backend, job, templates, appearance, gap):
             crop = region["box"]
             if crop == attempted[-1]["box"]:
                 continue
+        if mode in ("hint", "weak_fear_hint") and any(crop == tried["box"] for tried in attempted):
+            continue
         attempted.append(region)
         x, y, w, h = crop
         eligible = []

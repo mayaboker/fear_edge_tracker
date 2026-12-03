@@ -21,12 +21,21 @@ class FakeModels:
             return (40, 40, 8, 8), .99
         if mode == 3:
             return prediction, .1
+        if mode in (7, 8):
+            x, y, w, h = prediction
+            return (x+int(mode)-5, y, w, h), .85
         if mode in (4, 5):
             x, y, w, h = prediction
             return (x + (2.8 if mode == 4 else .75*w), y, w, h), .99
         return prediction, .99
 
     def detect(self, image):
+        if image[0, 0, 0] == 9:
+            return []
+        if image[0, 0, 0] == 10:
+            self._hint_attempts = getattr(self, "_hint_attempts", 0) + 1
+            if self._hint_attempts <= 2:
+                return []
         if image[0, 0, 0] == 6:
             if image.shape[1] < 55:
                 return [Detection((image.shape[1]-8, 8, 8, 20), 3)]
@@ -37,12 +46,12 @@ class FakeModels:
 class EdgeTests(unittest.TestCase):
     def setUp(self):
         # Keep the replay's editable gate settings independent of these test scenarios.
-        for name in ("ENABLE_TRACKER_IOU_LOSS", "ENABLE_FEAR_MOTION_GATE"):
+        for name in ("ENABLE_TRACKER_IOU_LOSS", "ENABLE_FEAR_MOTION_GATE", "LOW_FEAR_SCORE_TRIGGERS_YOLO"):
             setting = patch.object(parameters, name, True)
             setting.start()
             self.addCleanup(setting.stop)
         self.now = 0.
-        self.edge = EdgeTracker(FakeModels, clock=lambda: self.now)
+        self.edge = EdgeTracker(FakeModels, tracker_score=.90, clock=lambda: self.now)
         self.addCleanup(self.edge.close)
         self.assertTrue(self.edge.wait_ready(5), self.edge.last_error)
 
@@ -162,8 +171,9 @@ class EdgeTests(unittest.TestCase):
             frame = self.submit(2, 3, debug=True)
             self.idle()
             snapshot = self.edge.debug_snapshot(frame, 3/30)
-            self.assertEqual(snapshot["result"].status, "coasting")
+            self.assertEqual(snapshot["result"].status, "lost")
             self.assertEqual(snapshot["decision"]["reason"], "low_confidence")
+            self.assertEqual(snapshot["next_operation"], "detect")
 
     def test_recovery_retries_clipped_candidate_and_checks_confirmation_overlap(self):
         self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=256)
@@ -179,6 +189,50 @@ class EdgeTests(unittest.TestCase):
         self.submit(3, 5, size=256)
         self.idle()
         self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
+
+    def test_two_weak_fear_boxes_guide_yolo_without_correcting_kalman(self):
+        self.submit(0, seed=SEED, size=256)
+        self.idle()
+        first = self.submit(1, 7, debug=True, size=256)
+        self.idle()
+        snapshot = self.edge.debug_snapshot(first, 2/30)
+        self.assertNotIn("recovery_hint_qualified", snapshot["decision"])
+        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertEqual(snapshot["next_operation"], "detect")
+        self.submit(2, 9, size=256)
+        self.idle()
+        self.assertEqual(self.edge.last_decision["decision"], "no_match")
+        second = self.submit(3, 8, debug=True, size=256)
+        self.idle()
+        snapshot = self.edge.debug_snapshot(second, 4/30)
+        self.assertTrue(snapshot["decision"]["recovery_hint_qualified"])
+        self.assertEqual(snapshot["result"].measurement_frame, 0)
+        self.assertEqual(snapshot["result"].status, "lost")
+        self.submit(4, 10, size=256)
+        self.idle()
+        detail = self.edge.last_decision
+        self.assertEqual([crop["mode"] for crop in detail["search_crops"]], ["fear_low_score", "primary", "weak_fear_hint"])
+        self.assertEqual(detail["decision"], "detector_correction")
+
+    def test_low_score_search_uses_fear_box_and_observed_velocity(self):
+        self.submit(0, seed=SEED, size=256)
+        self.idle()
+        self.submit(1, size=256)
+        self.idle()
+        sample = self.submit(2, 7, debug=True, size=256)
+        self.idle()
+        snapshot = self.edge.debug_snapshot(sample, 3/30)
+        crop = snapshot["preview_crops"][0]
+        self.assertEqual(crop["mode"], "fear_low_score")
+        self.assertEqual(crop["motion"][0], (18., 16.))
+        self.assertGreater(crop["motion"][1][0], crop["motion"][0][0])
+        np.testing.assert_allclose(crop["velocity_px_per_s"], (60., 0.))
+        self.assertEqual(snapshot["result"].measurement_frame, 1)
+        self.submit(3, 9, size=256)
+        self.idle()
+        attempted = self.edge.last_decision["search_crops"]
+        self.assertEqual([region["mode"] for region in attempted], ["fear_low_score", "primary"])
+        self.assertEqual(attempted[0]["box"], crop["box"])
 
     def test_debug_freshness_loss_defers_detector(self):
         self.start_seed()

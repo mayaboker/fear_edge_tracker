@@ -9,7 +9,7 @@ Track a selected object in a video stream with one prediction per submitted fram
 ## Features
 
 - Return immutable per-frame results using capture-time Kalman prediction.
-- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. A substantially undersized YOLO candidate touching a crop edge triggers one wider search before handoff.
+- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. A substantially undersized YOLO candidate touching a crop edge triggers one wider search before handoff. Two consistent, low-confidence FEAR boxes can guide a wider fallback crop after YOLO misses. They provide search evidence while the Kalman estimate continues from its last accepted measurement.
 - Replay recorded video with stepped inference, overlays, JSON Lines logs, and optional camera compensation.
 - Stage and checksum the existing VisDrone ONNX graph and PyTorch checkpoint.
 - Export FEAR-XS template and search graphs and compare the ONNX outputs with PyTorch.
@@ -118,6 +118,8 @@ Edit [`fear_edge_tracker/parameters.py`](src/fear_edge_tracker/parameters.py) be
 Set `ENABLE_TRACKER_IOU_LOSS = False` to evaluate normal tracking without IoU-triggered coasting or loss. Confidence and freshness still apply, and recovery confirmations still use their own overlap threshold.
 
 `ENABLE_FEAR_MOTION_GATE = False` skips the motion rejection for FEAR measurements while retaining the distance in diagnostics. Set it to `True` to restore that rejection. The tracker confidence threshold and the separate tracking IoU switch still apply. YOLO's confidence-only handoff still requires motion consistency.
+
+With `LOW_FEAR_SCORE_TRIGGERS_YOLO = True`, one valid FEAR box scored below `TRACKER_SCORE` triggers loss and schedules YOLO on the next eligible frame. The first crop uses that FEAR box and the center velocity measured from two recent overlapping FEAR boxes. If velocity is unavailable, the FEAR crop uses symmetric padding. The regular Kalman crop can run if the FEAR crop misses. Set this parameter to `False` to wait for the usual rejection count.
 
 - `--fear-repo` and `--mobile-repo` accept local Git clones for offline staging.
 - `--visdrone-onnx` and `--visdrone-pt` override paths under the neighboring `rk_emu_demo/artifacts/visdrone/` directory. Copies must match the hashes in the model manifest.

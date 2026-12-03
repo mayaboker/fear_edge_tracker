@@ -19,3 +19,11 @@
 - [0009 Optional FEAR motion gate](0009-optional-fear-motion-gate.md) — Allow confidence-led FEAR tracking experiments. Implemented and verified. Commit pending.
 
 - [0010 Replay status label](0010-replay-status-label.md) — Align FPS and place status last. Implemented and verified. Commit pending.
+
+- [0011 FEAR confidence recovery hint](0011-fear-confidence-recovery-hint.md) — Guide YOLO with consistent rejected FEAR boxes. Implemented and verified. Commit pending.
+
+- [0012 Replay tracker score](0012-replay-tracker-score.md) — Show frame-matched FEAR confidence in the status line. Implemented and verified. Commit pending.
+
+- [0013 Immediate low-confidence recovery](0013-immediate-low-confidence-recovery.md) — Schedule YOLO on the first valid below-threshold FEAR score. Implemented and verified. Commit pending.
+
+- [0014 FEAR-anchored YOLO search](0014-fear-anchored-low-score-search.md) — Use the low-score FEAR box and measured motion for the first crop. Implemented and verified. Commit pending.

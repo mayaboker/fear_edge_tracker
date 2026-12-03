@@ -98,13 +98,14 @@ def recovery_crop(box, sigma, velocity, reference, width, height, hint=False):
     return crop
 
 
-def recovery_geometry(box, sigma, velocity, reference, width, height, *, hint=False, retry=False):
+def recovery_geometry(box, sigma, velocity, reference, width, height, *, hint=False, retry=False, weak_hint=False):
     bounds, forward = [], []
     minimum = params.RECOVERY_RETRY_CROP_SCALE if retry else params.RECOVERY_MIN_CROP_SCALE
     for start, size, std, speed, ref, edge in zip(box[:2], box[2:], sigma, velocity, reference[2:], (width, height)):
         cap = max(1, int(edge*params.RECOVERY_FRAME_FRACTION))
-        if hint:
-            total = min(cap, size*params.RECOVERY_HINT_SCALE)
+        if hint or weak_hint:
+            scale = params.RECOVERY_WEAK_HINT_SCALE if weak_hint else params.RECOVERY_HINT_SCALE
+            total = min(cap, size*scale)
             left = start+(size-total)/2
             forward.append(0.)
         else:
