@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+dist/
+vendor/
+models/*
+!models/manifest.json
+:memory:.ses
+
+.venv-models/
+*.egg-info/

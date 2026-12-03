@@ -1,0 +1,278 @@
+"""Interactive recorded-video tracking and diagnostics."""
+from contextlib import ExitStack
+import json
+from math import isfinite
+from pathlib import Path
+from time import monotonic
+
+import click
+import cv2
+from loguru import logger
+
+from fear_edge_tracker import Detection, EdgeLog, EdgeTracker
+from fear_edge_tracker.models import ModelFactory
+
+WINDOW = "FEAR Edge Tracker"
+FEAR_COLOR = (0, 165, 255)
+ESTIMATE_COLOR = (0, 0, 255)
+YOLO_COLOR = (255, 0, 255)
+REJECTED_COLOR = (160, 160, 160)
+HANDOFF_COLOR = (255, 255, 0)
+UI_POLL_MS = 10
+
+
+class CliParser:
+    @staticmethod
+    def command():
+        @click.command()
+        @click.argument("video", type=click.Path(exists=True, path_type=Path))
+        @click.option("--models", type=click.Path(path_type=Path))
+        @click.option("--engine", type=click.Choice(["onnx", "rknn"]), default="onnx")
+        @click.option("--class-id", type=click.IntRange(0, 9), default=3)
+        @click.option("--seed", "seed_path", type=click.Path(exists=True, path_type=Path))
+        @click.option("--log", "log_path", type=click.Path(path_type=Path))
+        @click.option("--camera-compensation", is_flag=True)
+        @click.option("--debug", is_flag=True, help="Pause on the exact frame that loses tracking.")
+        def parse(**options):
+            return options
+
+        return parse
+
+
+def draw_box(image, box, color):
+    if box is not None and len(box) == 4 and all(isfinite(value) for value in box):
+        x, y, w, h = map(round, box)
+        cv2.rectangle(image, (x, y), (x+w, y+h), color, 2)
+
+
+def show(image, result, decision):
+    display = image.copy()
+    draw_box(display, result.box, (0, 0, 255))
+    label = f"{result.frame_id}  {result.status}"
+    if decision is not None and decision["frame_id"] == result.frame_id:
+        color = (0, 165, 255) if decision["engine"] == "track" else (0, 255, 255)
+        draw_box(display, decision.get("box"), color)
+        draw_box(display, decision.get("search_crop"), (255, 0, 255))
+        label += f"  {decision['decision']}"
+    cv2.putText(display, label, (14, 28), cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2)
+    cv2.imshow(WINDOW, display)
+
+
+def label(image, text, position, color=(255, 255, 255)):
+    cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0), 3)
+    cv2.putText(image, text, position, cv2.FONT_HERSHEY_SIMPLEX, .5, color, 1)
+
+
+def dashed_box(image, box, color):
+    x, y, w, h = map(round, box)
+    for offset in range(0, w, 12):
+        right = x + min(offset + 6, w)
+        for edge_y in (y, y+h):
+            cv2.line(image, (x+offset, edge_y), (right, edge_y), color, 2)
+    for offset in range(0, h, 12):
+        bottom = y + min(offset + 6, h)
+        for edge_x in (x, x+w):
+            cv2.line(image, (edge_x, y+offset), (edge_x, bottom), color, 2)
+
+
+def show_debug(image, snapshot, paused, processing):
+    display = image.copy()
+    result = snapshot["result"]
+    detail = snapshot["decision"] or {}
+    loss = snapshot["loss"] or {}
+    engine = detail.get("engine")
+    if engine == "track":
+        draw_box(display, detail.get("box"), FEAR_COLOR)
+    crops = detail.get("search_crops", ())
+    for crop in crops:
+        draw_box(display, crop["box"], YOLO_COLOR)
+    for item in detail.get("candidates", ()):
+        if item["class_id"] != snapshot["class_id"] or item["reason"].startswith("selected"):
+            continue
+        box = item["box"]
+        draw_box(display, box, REJECTED_COLOR)
+        label(display, f"{item['score']:.2f} {item['reason']}",
+              (round(box[0]), max(14, round(box[1])-4)), REJECTED_COLOR)
+    if engine == "detect":
+        draw_box(display, detail.get("box"), HANDOFF_COLOR)
+    previewing = paused and not processing and result.status == "lost"
+    if previewing:
+        for box in snapshot["previews"]:
+            color = YOLO_COLOR if snapshot["next_operation"] == "detect" else FEAR_COLOR
+            dashed_box(display, box, color)
+    draw_box(display, result.box, ESTIMATE_COLOR)
+    status = "processing" if processing else result.status
+    reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
+    label(display, f"Frame {result.frame_id}  {status}  {reason.replace('_', ' ')}", (14, 22))
+    legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
+    if result.status == "lost" or engine == "detect":
+        legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR)))
+    for index, (name, color) in enumerate(legend):
+        label(display, name, (14+94*index, 44), color)
+    if previewing and snapshot["next_operation"]:
+        operation = "YOLO search" if snapshot["next_operation"] == "detect" else "FEAR search center"
+        label(display, f"Preview: {operation} (dashed)", (14, 66))
+    cv2.imshow(WINDOW, display)
+
+
+def report_debug(snapshot):
+    detail = snapshot["decision"] or {}
+    failure = snapshot["loss"] or {}
+    outcome = detail.get("decision")
+    if not failure and (not outcome or outcome in {"accepted", "seeded", "confirmation_pending", "detector_correction"}):
+        return
+    reason = failure.get("reason") or detail.get("reason") or outcome
+    metrics = {key: value for key, value in {**detail, **failure}.items()
+               if key.endswith("_threshold") or key in {"score", "prediction_iou", "motion_distance",
+                                                        "appearance", "age", "rejections", "error"}}
+    if outcome == "no_match":
+        metrics["candidate_reasons"] = [item["reason"] for item in detail.get("candidates", ())]
+    logger.info("Frame {} {} {}", snapshot["result"].frame_id, reason, metrics)
+
+
+def replay_debug(capture, tracker, class_id, saved_seed, log):
+    fps = capture.get(cv2.CAP_PROP_FPS) or 30.
+    frame_id = 0
+    paused, step, reseed, armed = True, False, saved_seed is None, True
+    result = None
+    processing = False
+    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    while True:
+        if not processing and (result is None or not paused or step or reseed):
+            ok, image = capture.read()
+            if not ok:
+                return
+            seed = None
+            if saved_seed is not None and frame_id == saved_seed["frame_id"]:
+                seed = Detection(tuple(saved_seed["box"]), saved_seed["class_id"])
+            if reseed:
+                box = cv2.selectROI(WINDOW, image, showCrosshair=True, fromCenter=False)
+                if min(box[2:]) <= 0:
+                    return
+                seed = Detection(tuple(box), class_id)
+            result = tracker.submit(frame_id, frame_id/fps, image, seed=seed, debug=True)
+            frame_id += 1
+            step = reseed = False
+            processing = True
+        snapshot = tracker.debug_snapshot(result, frame_id/fps)
+        if processing and tracker.wait_idle(0):
+            snapshot = tracker.debug_snapshot(result, frame_id/fps)
+            processing = False
+            report_debug(snapshot)
+            status = snapshot["result"].status
+            if status == "tracking":
+                armed = True
+            elif status == "lost" and armed:
+                paused, armed = True, False
+                if log:
+                    log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")
+        show_debug(image, snapshot, paused, processing)
+        if tracker.worker_stalled:
+            logger.warning("Inference worker reported {}", tracker.last_error)
+            tracker.restart_worker()
+            if not tracker.wait_ready(12):
+                raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
+            paused, reseed = True, True
+        key = cv2.waitKey(UI_POLL_MS) & 255
+        if key in (ord("q"), 27):
+            return
+        if key == ord(" "):
+            paused = not paused
+            if log:
+                log.emit("debug_paused" if paused else "debug_resumed", frame_id=result.frame_id)
+        if key == ord("n") and paused and not processing:
+            step = True
+            if log:
+                log.emit("debug_step", frame_id=frame_id)
+        if key == ord("r") and paused and not processing:
+            reseed = True
+
+
+
+def replay(capture, tracker, class_id, saved_seed, log):
+    fps = capture.get(cv2.CAP_PROP_FPS) or 30.
+    frame_id = 0
+    paused, step, reseed, armed = True, False, saved_seed is None, True
+    image = result = None
+    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    while True:
+        start = monotonic()
+        if image is None or not paused or step or reseed:
+            stepping = step
+            if stepping:
+                tracker.wait_idle()
+            ok, image = capture.read()
+            if not ok:
+                return
+            seed = None
+            if saved_seed is not None and frame_id == saved_seed["frame_id"]:
+                seed = Detection(tuple(saved_seed["box"]), saved_seed["class_id"])
+            if reseed:
+                box = cv2.selectROI(WINDOW, image, showCrosshair=True, fromCenter=False)
+                if min(box[2:]) <= 0:
+                    return
+                seed = Detection(tuple(box), class_id)
+                reseed = False
+            result = tracker.submit(frame_id, frame_id/fps, image, seed=seed)
+            if stepping or seed is not None:
+                tracker.wait_idle()
+            if result.status == "tracking":
+                armed = True
+            elif result.status == "lost" and armed:
+                paused, armed = True, False
+                tracker.drop_pending()
+            frame_id += 1
+            step = False
+        if tracker.worker_stalled:
+            logger.warning("Inference worker reported {}", tracker.last_error)
+            tracker.restart_worker()
+            if not tracker.wait_ready(12):
+                raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
+            paused, reseed = True, True
+        show(image, result, tracker.last_decision)
+        delay = 30 if paused else max(1, round((1/fps-(monotonic()-start))*1000))
+        key = cv2.waitKey(delay) & 255
+        if key in (ord("q"), 27):
+            return
+        if key == ord(" "):
+            paused = not paused
+            if paused:
+                tracker.drop_pending()
+            if log:
+                log.emit("debug_paused" if paused else "debug_resumed")
+        if key == ord("n") and paused:
+            step = True
+            if log:
+                log.emit("debug_step")
+        if key == ord("r") and paused:
+            tracker.drop_pending()
+            reseed = True
+
+
+def main():
+    options = CliParser.command()(standalone_mode=False)
+    if not isinstance(options, dict):
+        return
+    video, engine = options["video"], options["engine"]
+    models = options["models"] or Path("models") / engine
+    capture = cv2.VideoCapture(str(video))
+    if not capture.isOpened():
+        raise click.ClickException(f"Could not open {video}")
+    try:
+        with ExitStack() as stack:
+            log = stack.enter_context(EdgeLog(options["log_path"])) if options["log_path"] else None
+            tracker = stack.enter_context(EdgeTracker(ModelFactory(models, engine), log=log,
+                                                      camera_compensation=options["camera_compensation"]))
+            if not tracker.wait_ready(12):
+                raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
+            seed_path = options["seed_path"]
+            saved_seed = json.loads(seed_path.read_text()) if seed_path else None
+            run_replay = replay_debug if options["debug"] else replay
+            run_replay(capture, tracker, options["class_id"], saved_seed, log)
+    finally:
+        capture.release()
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

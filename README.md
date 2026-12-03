@@ -1,0 +1,160 @@
+# FEAR Edge Tracker
+
+A Python tracking library and model preparation tools for FEAR-XS tracking and VisDrone detection on RK3588.
+
+## Overview
+
+Track a selected object in a video stream with one prediction per submitted frame. Inference runs asynchronously, and VisDrone searches for the selected object when FEAR-XS loses it.
+
+## Features
+
+- Return immutable per-frame results using capture-time Kalman prediction.
+- Recover with bounded VisDrone search and two fresh FEAR confirmations.
+- Replay recorded video with stepped inference, overlays, JSON Lines logs, and optional camera compensation.
+- Stage and checksum the existing VisDrone ONNX graph and PyTorch checkpoint.
+- Export FEAR-XS template and search graphs and compare the ONNX outputs with PyTorch.
+- Build RK3588 artifacts and compare simulator outputs with ONNX Runtime.
+
+## Architecture
+
+```text
+FEAR checkpoint → template ONNX + search ONNX → RKNN build → simulator
+VisDrone weights → reference or regenerated ONNX → RKNN build → simulator
+```
+
+The capture process publishes estimates and schedules the newest pending frame. A spawned inference process owns all model sessions. The FEAR search graph takes the template graph's features as its second input.
+
+## Requirements
+
+Use Linux, CPython 3.12, uv, and Git. Interactive replay requires a desktop display. RKNN conversion requires the x86-64 Toolkit2 wheel. Deploying the RKNN backend requires a compatible ARM64 Toolkit Lite2 wheel and RK3588 NPU runtime.
+
+## Installation
+
+From the project root, install CPU inference and the replay dependencies in a runtime environment.
+
+```sh
+uv sync --extra onnx --group demo
+```
+
+Use a separate environment for model preparation. Upstream model tooling installs a headless OpenCV build that shares the `cv2` namespace with the GUI build.
+
+```sh
+uv python install 3.12
+export UV_PROJECT_ENVIRONMENT=.venv-models
+uv sync --group models
+mkdir -p vendor
+wheel=rknn_toolkit2-2.3.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+curl --fail --location --output "vendor/$wheel" "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/v2.3.2/rknn-toolkit2/packages/x86_64/$wheel"
+uv pip install "vendor/$wheel"
+```
+
+Use `uv run --no-sync` after installing the wheel. An exact environment sync can remove the separately installed vendor package. Unset `UV_PROJECT_ENVIRONMENT` before running the demo.
+
+## Quick Start
+
+With the local VisDrone assets staged, validate the detector graph from the model preparation environment.
+
+```sh
+uv run --no-sync python scripts/prepare_models.py export-onnx --detector-only
+uv run --no-sync python scripts/prepare_models.py verify --detector-only --onnx-only
+```
+
+Successful inference prints `visdrone: ONNX verified`.
+
+## Usage
+
+Use the verified upstream revision for model preparation. The checkpoint is bundled in that repository. The fetch command below uses the staged detector assets included in this workspace.
+
+```sh
+fear_revision=0a3bd039918909c79c1b7e55a4bfb7807520abde
+uv run --no-sync python scripts/prepare_models.py fetch --fear-revision "$fear_revision" \
+  --visdrone-onnx models/sources/visdrone.onnx --visdrone-pt models/sources/visdrone.pt
+uv run --no-sync python scripts/prepare_models.py export-onnx
+uv run --no-sync python scripts/prepare_models.py convert-rknn
+uv run --no-sync python scripts/prepare_models.py verify
+```
+
+Use `--reexport-visdrone` with `export-onnx` to generate and compare `visdrone-reexport.onnx`. The staged reference graph is the default conversion input. VisDrone expects RGB float32 NCHW input `[1, 3, 384, 640]` normalized to 0–1 and returns `[1, 14, 5040]` before NMS. FEAR template and search use 128 × 128 and 256 × 256 crops, respectively. The template output feeds the search graph with the search crop.
+
+### Interactive replay
+
+From the runtime environment, launch the demo and draw a target box.
+
+```sh
+uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
+```
+
+Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. Enable camera compensation with `--camera-compensation`. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
+
+### Frame-exact debugging
+
+Run **FEAR Edge Tracker: Debug Car1** from VS Code's **Tasks: Run Task** menu, or launch the example directly.
+
+```sh
+uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --debug
+```
+
+Draw the target box, then press **Space** to play. Debug mode waits for each frame's inference and pauses on the frame that first enters `lost`. Press **N** to step one frame or **Space** to resume until the next loss episode. The terminal reports the failure reason and available gate measurements.
+
+| Box color | Meaning |
+| --- | --- |
+| Orange | Raw FEAR tracker box |
+| Red | Committed Kalman estimate |
+| Dashed magenta | Preview of the next YOLO search area on the paused frame |
+| Solid magenta | Actual YOLO crop on the frame searched |
+| Gray | Rejected target-class detection |
+| Cyan | YOLO detection selected for handoff to FEAR |
+
+### Python API
+
+Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, and position uncertainty. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
+
+## Configuration
+
+- `--fear-repo` and `--mobile-repo` accept local Git clones for offline staging.
+- `--visdrone-onnx` and `--visdrone-pt` override paths under the neighboring `rk_emu_demo/artifacts/visdrone/` directory. Copies must match the hashes in the model manifest.
+- `--detector-only` limits a command to VisDrone. `verify --onnx-only` skips the simulator.
+
+## Project Structure
+
+```text
+.agents/skills/maintain-readme/   README maintenance skill and template
+src/fear_edge_tracker/          Importable library package
+scripts/prepare_models.py       Model staging, export, and validation
+examples/video_demo.py          Interactive OpenCV replay
+models/                         Source manifest and local artifacts
+```
+
+## Development
+
+Run `uv run --no-sync python examples/video_demo.py --help` to inspect replay options.
+
+## Testing
+
+Run `uv run --no-sync python -m unittest discover -s tests -v` for deterministic worker, recovery, freshness, and restart checks. FEAR template, FEAR search, and VisDrone passed ONNX Runtime graph checks and built in the RK3588 Toolkit2 simulator under Python 3.12. Host replay returned all submitted frames with p99 submission below 2 ms in the recorded 30 Hz runs. Deployment on physical RK3588 remains unverified.
+
+Run `verify --onnx-only` to validate model graphs and check finite inference output. Run `verify` to rebuild and exercise the simulator and print maximum absolute output differences. FEAR export also compares each graph with PyTorch before publishing the ONNX file.
+
+## Documentation
+
+- [Implementation plan](plans/edge-tracker-library-plan.md)
+- [Model manifest](models/manifest.json)
+- [README template](.agents/skills/maintain-readme/references/readme-template.md)
+- [FEARTracker upstream](https://github.com/PinataFarms/FEARTracker)
+- [Toolkit2 wheels](https://github.com/airockchip/rknn-toolkit2/tree/v2.3.2/rknn-toolkit2/packages/x86_64)
+
+## Troubleshooting
+
+For a wheel compatibility error, check that the environment uses CPython 3.12 on x86-64. For a missing model, verify the input paths or supply a local Git clone at the pinned revision. For simulator build errors, check the graph and operation reported by the script and retain the Toolkit2 build log.
+
+## Roadmap
+
+- Validate the exported models on physical RK3588 hardware.
+
+## Contributing
+
+Contribution process is unspecified.
+
+## License
+
+Project license is unspecified. Upstream components retain their respective terms.
