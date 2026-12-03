@@ -51,3 +51,35 @@ When camera compensation is enabled, replay and debug estimate a pose for each r
 Library callers can continue using the background worker, which has one pending-frame slot and uses the configured rate limit. In that mode a submitted frame uses the latest completed pose, which can come from an earlier frame. Callers that compute their own poses can select prepared pose mode and supply the matrix, source frame ID, and timestamp on each submission. Neither path warps the full image. The camera controls are in [parameters.py](../src/fear_edge_tracker/parameters.py).
 
 In JSON Lines logs, check `camera_compensation` on `pipeline_started`, `inliers` and `transform` on `camera_motion`, and `pose_frame` and `pose_age` on `result_published`. These fields show whether compensation was enabled, whether the estimator found a transform, and how old the pose was when Kalman used it.
+
+## Why camera compensation matters
+
+Consider a simplified horizontal pan. Image coordinates increase to the right. Between frames A and B the camera pans right, which moves the background **40 px left** in the image. The car also moves **10 px right relative to the road**. These are illustrative values.
+
+### 1. Measure what appears in the image
+
+| What we see | Frame A | Frame B | Image movement |
+| --- | ---: | ---: | ---: |
+| Background anchor on the road | 200 px | 160 px | −40 px |
+| Car center from FEAR | 300 px | 270 px | −30 px |
+
+The car appears to move left in the video even though it moved right relative to the road. A Kalman update using the raw FEAR coordinates sees the movement from 300 to 270 px.
+
+### 2. Use the background to isolate camera motion
+
+The anchors tell us that the camera moved the background **40 px left**. For this translation-only example, the inverse pose adds those 40 px back to the measured car center.
+
+![Three snapshots show the starting positions, the apparent leftward movement, and the car moving right after the road marker is aligned.](images/camera-compensation/pan-example.svg)
+
+Kalman can now estimate velocity from the car's **10 px movement relative to the road**. The live implementation uses a matrix inverse because it also handles rotation.
+
+### 3. Predict during a missed detection
+
+Suppose the car continues at the same speed and the camera keeps panning. If FEAR misses the car in frame C, Kalman can predict the stabilized center at **320 px**. The camera has now shifted the image by **80 px left** relative to frame A. Applying frame C's pose puts the predicted box back at **240 px** in the image, where FEAR or YOLO can search.
+
+| Frame C prediction | Math | Center |
+| --- | --- | ---: |
+| Predict car motion in stabilized coordinates | 310 + 10 | 320 px |
+| Project into the current image | 320 − 80 | 240 px |
+
+When camera speed or direction changes, the current pose accounts for that change separately from the car's velocity. If the pose is stale, the projected box can lag behind and then jump when a newer pose arrives. Computing the pose before replay submission keeps this projection aligned with the retained frame when the fit succeeds.

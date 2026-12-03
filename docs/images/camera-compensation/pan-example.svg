@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 490" role="img" aria-labelledby="title desc">
+  <title id="title">The yellow road marker reveals the camera movement</title>
+  <desc id="desc">Three views of a road marker and a car. First is the starting frame. In the next video frame both appear farther left. Aligning the road marker with its original position reveals that the car moved a little right relative to the road.</desc>
+  <defs>
+    <g id="road">
+      <rect x="18" y="40" width="556" height="54" rx="10" fill="#e8eef4"/>
+      <path d="M30 88H562" stroke="#c4cfdb" stroke-width="2" stroke-dasharray="15 9"/>
+    </g>
+    <g id="marker">
+      <path d="M0 0L-10 21H10Z" fill="#eab52d" stroke="#83571a" stroke-width="2"/>
+      <path d="M-12 23H12" stroke="#83571a" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g id="car">
+      <path d="M-22 3L-15-8H10L20 3H23V16H-23V5Z" fill="#2169aa" stroke="#124675" stroke-width="2"/>
+      <path d="M-13-5H9L15 3H-17Z" fill="#e2f1ff"/>
+      <circle cx="-13" cy="16" r="4" fill="#192e45"/>
+      <circle cx="13" cy="16" r="4" fill="#192e45"/>
+    </g>
+  </defs>
+  <rect width="620" height="490" rx="18" fill="#f3f7fb"/>
+  <g font-family="system-ui,sans-serif" fill="#182838">
+    <g transform="translate(14 12)">
+      <rect width="592" height="142" rx="12" fill="white"/>
+      <text x="18" y="28" font-size="20" font-weight="700">1. Start with a road marker and a car</text>
+      <use href="#road"/>
+      <use href="#marker" x="252" y="50"/>
+      <use href="#car" x="412" y="62"/>
+      <text x="252" y="118" text-anchor="middle" font-size="15">Fixed road marker</text>
+      <text x="412" y="118" text-anchor="middle" font-size="15">Car</text>
+    </g>
+    <g transform="translate(14 164)">
+      <rect width="592" height="142" rx="12" fill="white"/>
+      <text x="18" y="28" font-size="20" font-weight="700">2. Camera pans right. Both appear to move left.</text>
+      <use href="#road"/>
+      <use href="#marker" x="188" y="50"/>
+      <use href="#car" x="364" y="62"/>
+      <path d="M252 46V86M412 46V86" stroke="#6c8196" stroke-width="2" stroke-dasharray="4 4"/>
+      <text x="188" y="118" text-anchor="middle" font-size="15">40 px left</text>
+      <text x="364" y="118" text-anchor="middle" font-size="15">30 px left</text>
+      <text x="574" y="118" text-anchor="end" font-size="13" fill="#516579">Dashed = start</text>
+    </g>
+    <g transform="translate(14 316)">
+      <rect width="592" height="160" rx="12" fill="white"/>
+      <text x="18" y="28" font-size="20" font-weight="700">3. Align the road marker with where it started</text>
+      <use href="#road"/>
+      <path d="M252 46V86M412 46V86" stroke="#6c8196" stroke-width="2" stroke-dasharray="4 4"/>
+      <use href="#marker" x="252" y="50"/>
+      <use href="#car" x="428" y="62"/>
+      <path d="M412 84H428L423 80M428 84L423 88" fill="none" stroke="#2169aa" stroke-width="2"/>
+      <text x="252" y="118" text-anchor="middle" font-size="15">Back at its start</text>
+      <text x="428" y="118" text-anchor="middle" font-size="15">10 px right of its start</text>
+      <text x="18" y="145" font-size="16" font-weight="600">Kalman uses the car’s movement relative to the road.</text>
+    </g>
+  </g>
+</svg>
