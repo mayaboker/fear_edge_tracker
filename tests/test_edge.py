@@ -37,7 +37,8 @@ class FakeModels:
             if self._hint_attempts <= 2:
                 return []
         if image[0, 0, 0] == 6:
-            if image.shape[1] < 55:
+            cutoff = 20 * (parameters.RECOVERY_MIN_CROP_SCALE + parameters.RECOVERY_RETRY_CROP_SCALE) / 2 + 5
+            if image.shape[1] < cutoff:
                 return [Detection((image.shape[1]-8, 8, 8, 20), 3)]
             return [Detection((12, 12, 20, 20), 3)]
         return [Detection((4, 4, 8, 8), 3)]
@@ -176,19 +177,20 @@ class EdgeTests(unittest.TestCase):
             self.assertEqual(snapshot["next_operation"], "detect")
 
     def test_recovery_retries_clipped_candidate_and_checks_confirmation_overlap(self):
-        self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=256)
+        self.submit(0, seed=Detection((80, 80, 20, 20), 3), size=320)
         self.idle()
-        self.submit(1, 2, size=256)
+        self.submit(1, 2, size=320)
         self.idle()
-        self.submit(2, 6, size=256)
+        self.submit(2, 6, size=320)
         self.idle()
         decision = self.edge.last_decision
         self.assertEqual([crop["mode"] for crop in decision["search_crops"]], ["primary", "expanded"])
         self.assertEqual(decision["candidates"][0]["reason"], "clipped_candidate")
         self.assertEqual(decision["decision"], "detector_correction")
-        self.submit(3, 5, size=256)
-        self.idle()
-        self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
+        with patch.object(parameters, "ENABLE_FEAR_MOTION_GATE", False):
+            self.submit(3, 5, size=320)
+            self.idle()
+            self.assertEqual(self.edge.last_decision["reason"], "recovery_iou_low")
 
     def test_two_weak_fear_boxes_guide_yolo_without_correcting_kalman(self):
         self.submit(0, seed=SEED, size=256)

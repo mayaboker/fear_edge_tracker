@@ -27,3 +27,7 @@
 - [0013 Immediate low-confidence recovery](0013-immediate-low-confidence-recovery.md) — Schedule YOLO on the first valid below-threshold FEAR score. Implemented and verified. Commit pending.
 
 - [0014 FEAR-anchored YOLO search](0014-fear-anchored-low-score-search.md) — Use the low-score FEAR box and measured motion for the first crop. Implemented and verified. Commit pending.
+
+- [0015 Kalman center tuning](0015-kalman-center-tuning.md) — Follow reliable center measurements more closely. Implemented and verified. Commit pending.
+
+- [0016 YOLO crop scale](0016-yolo-crop-scale.md) — Increase minimum recovery crop to 4×. Implemented and verified. Commit pending.

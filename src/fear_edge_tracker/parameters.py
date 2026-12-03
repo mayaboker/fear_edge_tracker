@@ -110,10 +110,10 @@ RECOVERY_MAX_LEAD_SCALE = 2.
 
 # Minimum primary crop dimension as a multiple of the reference box dimension, subject to
 # clipping and the frame cap.
-RECOVERY_MIN_CROP_SCALE = 2.
+RECOVERY_MIN_CROP_SCALE = 4.
 
 # Minimum crop size relative to the reference box on the one retry for a clipped candidate.
-RECOVERY_RETRY_CROP_SCALE = 3.
+RECOVERY_RETRY_CROP_SCALE = 5.
 
 # Distance in source pixels from a search-crop edge that counts as touching it.
 RECOVERY_EDGE_TOLERANCE_PX = 1.
@@ -135,11 +135,11 @@ MOTION_GATE = 13.28
 
 # Process-noise variances for horizontal, vertical, and area acceleration. The area term scales
 # with the seed area squared.
-PROCESS_ACCELERATION_VARIANCE = (400., 400., 2.)
+PROCESS_ACCELERATION_VARIANCE = (6400., 6400., 2.)
 
 # Measurement-noise variances in center-x, center-y, area, and aspect-ratio order. The last two
 # scale with the squared seed values.
-MEASUREMENT_VARIANCE = (16., 16., .08, .08)
+MEASUREMENT_VARIANCE = (4., 4., .08, .08)
 
 # Initial variances for horizontal, vertical, and area velocity. The area term scales with the
 # seed area squared.

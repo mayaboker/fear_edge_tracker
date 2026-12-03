@@ -9,7 +9,7 @@ Track a selected object in a video stream with one prediction per submitted fram
 ## Features
 
 - Return immutable per-frame results using capture-time Kalman prediction.
-- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. A substantially undersized YOLO candidate touching a crop edge triggers one wider search before handoff. Two consistent, low-confidence FEAR boxes can guide a wider fallback crop after YOLO misses. They provide search evidence while the Kalman estimate continues from its last accepted measurement.
+- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. The minimum YOLO crop is four times the reference box dimensions, subject to the frame cap and clipping. A substantially undersized candidate touching a crop edge can trigger a retry with a five-times minimum. Two consistent, low-confidence FEAR boxes can guide a wider fallback crop after YOLO misses. They provide search evidence while the Kalman estimate continues from its last accepted measurement.
 - Replay recorded video with stepped inference, overlays, JSON Lines logs, and optional camera compensation.
 - Stage and checksum the existing VisDrone ONNX graph and PyTorch checkpoint.
 - Export FEAR-XS template and search graphs and compare the ONNX outputs with PyTorch.
@@ -114,6 +114,8 @@ Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` fro
 ## Configuration
 
 Edit [`fear_edge_tracker/parameters.py`](src/fear_edge_tracker/parameters.py) before launching replay or starting an inference worker. It contains the tracking thresholds, recovery gates and crop settings, Kalman noise, camera compensation, inference defaults, and diagnostic buffer settings. Model dimensions and normalization in the same module must match the exported artifacts. Explicit `EdgeTracker` constructor arguments still override their corresponding defaults.
+
+The Kalman center defaults use measurement variance of 4 px² per axis and process acceleration variance of 6400 per axis. These settings let accepted FEAR boxes pull the estimate toward a turn faster.
 
 Set `ENABLE_TRACKER_IOU_LOSS = False` to evaluate normal tracking without IoU-triggered coasting or loss. Confidence and freshness still apply, and recovery confirmations still use their own overlap threshold.
 
