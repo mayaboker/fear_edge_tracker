@@ -1,4 +1,5 @@
 """Interactive recorded-video tracking and diagnostics."""
+from collections import deque
 from contextlib import ExitStack
 import json
 from math import isfinite
@@ -20,6 +21,7 @@ REJECTED_COLOR = (160, 160, 160)
 HANDOFF_COLOR = (255, 255, 0)
 MOTION_COLOR = (0, 255, 255)
 UI_POLL_MS = 10
+KALMAN_TRAIL_FRAMES = 60
 
 
 class CliParser:
@@ -47,12 +49,13 @@ def draw_box(image, box, color, thickness=2):
         cv2.rectangle(image, (x, y), (x+w, y+h), color, thickness)
 
 
-def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None):
+def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None, kalman_fps=None):
     reason = reason.replace("_", " ")
     confidence = f"{score:.3f}" if score is not None and isfinite(score) else "-"
     actual = f"{output_fps:.2f}" if output_fps is not None else "-"
+    kalman = f"{kalman_fps:.2f}" if kalman_fps is not None else "-"
     return (f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  Output FPS {actual:>6}"
-            f"  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}")
+            f"  |  Kalman FPS {kalman:>6}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}")
 
 
 def show(image, result, decision, fps, *, tracker_decision=None):
@@ -72,7 +75,8 @@ def show(image, result, decision, fps, *, tracker_decision=None):
         if tracker_frame == result.frame_id:
             score = tracker_decision.get("score")
     draw_box(display, result.box, ESTIMATE_COLOR)
-    label(display, status_line(result.frame_id, fps, result.status, reason, score, output_fps=result.output_fps), (14, 28))
+    label(display, status_line(result.frame_id, fps, result.status, reason, score, output_fps=result.output_fps,
+                               kalman_fps=result.kalman_fps), (14, 28))
     cv2.imshow(WINDOW, display)
 
 
@@ -121,8 +125,21 @@ def dashed_box(image, box, color):
             cv2.line(image, (edge_x, y+offset), (edge_x, bottom), color, 2)
 
 
-def show_debug(image, snapshot, paused, processing, fps):
+def draw_kalman_trajectory(image, history):
+    previous = None
+    for box in history:
+        center = None
+        if box is not None:
+            x, y, w, h = box
+            center = (round(x+w/2), round(y+h/2))
+        if previous is not None and center is not None:
+            cv2.line(image, previous, center, ESTIMATE_COLOR, 1, cv2.LINE_AA)
+        previous = center
+
+
+def show_debug(image, snapshot, paused, processing, fps, *, trajectory=()):
     display = image.copy()
+    draw_kalman_trajectory(display, trajectory)
     result = snapshot["result"]
     detail = snapshot["decision"] or {}
     loss = snapshot["loss"] or {}
@@ -143,7 +160,8 @@ def show_debug(image, snapshot, paused, processing, fps):
     status = "processing" if processing else result.status
     reason = loss.get("reason") or detail.get("reason") or detail.get("decision", "")
     score = detail.get("score") if engine == "track" else None
-    label(display, status_line(result.frame_id, fps, status, reason, score, output_fps=result.output_fps), (14, 22))
+    label(display, status_line(result.frame_id, fps, status, reason, score, output_fps=result.output_fps,
+                               kalman_fps=result.kalman_fps), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
     if result.status == "lost" or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))
@@ -176,6 +194,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
     paused, step, reseed, armed = True, False, saved_seed is None, True
     result = None
     processing = False
+    trajectory = deque(maxlen=KALMAN_TRAIL_FRAMES)
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     while True:
@@ -191,7 +210,10 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
                 if min(box[2:]) <= 0:
                     return
                 seed = Detection(tuple(box), class_id)
+            previous_target = result.target_id if result is not None else None
             result = tracker.submit(frame_id, frame_id/fps, image, seed=seed, debug=True)
+            if result.target_id != previous_target:
+                trajectory.clear()
             frame_id += 1
             step = reseed = False
             processing = True
@@ -199,6 +221,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
         if processing and tracker.wait_idle(0):
             snapshot = tracker.debug_snapshot(result, frame_id/fps)
             processing = False
+            trajectory.append(snapshot["result"].box)
             report_debug(snapshot)
             status = snapshot["result"].status
             if status == "tracking":
@@ -207,7 +230,7 @@ def replay_debug(capture, tracker, class_id, saved_seed, log):
                 paused, armed = True, False
                 if log:
                     log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")
-        show_debug(image, snapshot, paused, processing, fps)
+        show_debug(image, snapshot, paused, processing, fps, trajectory=trajectory)
         if tracker.worker_stalled:
             logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()

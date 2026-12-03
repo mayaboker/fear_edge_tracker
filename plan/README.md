@@ -51,3 +51,7 @@
 - [0025 YOLO occlusion handoff](0025-yolo-occlusion-handoff.md) — Reject small distractors and use motion to resolve recovery ties. Implemented and verified. Commit pending.
 
 - [0026 Tracker output FPS](0026-tracker-output-fps.md) — Measure and display the result publication rate. Implemented and verified. Commit pending.
+
+- [0027 Kalman publication FPS](0027-kalman-publication-fps.md) — Report the rate of results carrying a Kalman prediction. Implemented and verified. Commit pending.
+
+- [0028 Debug Kalman trajectory](0028-debug-kalman-trajectory.md) — Draw the last 60 estimate centers in debug replay. Implemented and verified. Commit pending.

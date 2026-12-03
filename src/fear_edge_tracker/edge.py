@@ -13,6 +13,12 @@ from .motion import Estimate, clip, iou, map_box, observation
 from .types import Detection, InferenceBackend, TrackingResult
 from .worker import Job, recovery_regions, run_worker
 
+def _sample_fps(samples, now):
+    samples.append(now)
+    elapsed = samples[-1]-samples[0]
+    return (len(samples)-1)/elapsed if elapsed > 0 else None
+
+
 @dataclass
 class Frame:
     id: int
@@ -48,6 +54,7 @@ class EdgeTracker:
         if params.OUTPUT_FPS_SAMPLE_COUNT < 2:
             raise ValueError("OUTPUT_FPS_SAMPLE_COUNT must be at least two")
         self._publication_times = deque(maxlen=params.OUTPUT_FPS_SAMPLE_COUNT)
+        self._kalman_publication_times = deque(maxlen=params.OUTPUT_FPS_SAMPLE_COUNT)
         self._condition = Condition()
         self._closed = self._replace = self._stalled = self._ready = False
         self._last_error = None
@@ -76,6 +83,7 @@ class EdgeTracker:
             self._status = status
 
     def _reset(self):
+        self._kalman_publication_times.clear()
         self._target += 1
         self._seed = self._pending = self._estimate = self._measurement = None
         self._reference = self._template = self._trusted = self._class_id = None
@@ -196,11 +204,11 @@ class EdgeTracker:
             if age > self._freshness and self._status in ("tracking", "coasting"):
                 self._lost()
         status = "stalled" if self._stalled else self._status
-        self._publication_times.append(self._clock())
-        elapsed = self._publication_times[-1]-self._publication_times[0]
-        output_fps = (len(self._publication_times)-1)/elapsed if elapsed > 0 else None
+        now = self._clock()
+        output_fps = _sample_fps(self._publication_times, now)
+        kalman_fps = _sample_fps(self._kalman_publication_times, now) if box is not None else None
         return TrackingResult(frame.id, frame.time, frame.target, box, status, self._measurement, age, sigma,
-                              output_fps=output_fps)
+                              output_fps=output_fps, kalman_fps=kalman_fps)
 
     def _lost(self):
         self._accepted_fear.clear()

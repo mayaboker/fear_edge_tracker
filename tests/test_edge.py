@@ -79,6 +79,22 @@ class EdgeTests(unittest.TestCase):
             output = self.submit(index).output_fps
         self.assertAlmostEqual(output, 20.)
 
+    def test_kalman_fps_counts_only_published_estimates(self):
+        self.start_seed()
+        self.now = .1
+        first = self.submit(1)
+        self.assertAlmostEqual(first.output_fps, 10.)
+        self.assertIsNone(first.kalman_fps)
+        self.now = .15
+        self.assertAlmostEqual(self.submit(2).kalman_fps, 20.)
+        self.edge.reset_selection()
+        self.now = .2
+        self.assertIsNone(self.submit(3).kalman_fps)
+        self.submit(4, seed=SEED)
+        self.idle()
+        self.now = .3
+        self.assertIsNone(self.submit(5).kalman_fps)
+
     def test_delayed_measurement_and_latest_pending_frame(self):
         self.start_seed()
         self.assertEqual(self.submit(1, 1).measurement_frame, 0)
