@@ -84,7 +84,7 @@ From the runtime environment, launch the demo. YOLO proposes the highest-confide
 uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
 ```
 
-Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. Enable camera compensation with `--camera-compensation`. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
+Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, replay and debug fit the camera pose before submitting each retained frame. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
 
 ### Frame-exact debugging
 

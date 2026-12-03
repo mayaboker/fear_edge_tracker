@@ -61,3 +61,5 @@
 - [0030 Half-rate replay input](0030-half-rate-replay-input.md) — Select replay input at full, half, third, or quarter source cadence. Implemented and verified. Commit pending.
 
 - [0031 Pipeline data flow](0031-pipeline-data-flow.md) — Separate ingress, scheduling, and measurement commit while preserving FEAR behavior. Implemented. Hardware verification pending. Commit pending.
+
+- [0032 Frame-aligned camera pose](0032-frame-aligned-camera-pose.md) — Estimate camera motion before replay submission. Implemented and tested. Commit pending.

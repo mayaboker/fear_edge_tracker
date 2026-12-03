@@ -1,5 +1,6 @@
 """Optional latest-frame background rigid motion estimation."""
 from threading import Condition, Thread
+from time import monotonic
 import cv2
 import numpy as np
 
@@ -50,6 +51,44 @@ def fit(previous, current):
     rotation = rotation/magnitude
     translation = new[inliers.ravel() != 0].mean(axis=0)-rotation @ old[inliers.ravel() != 0].mean(axis=0)
     return np.vstack((np.column_stack((rotation, translation/scale)), [0., 0., 1.])), count
+
+
+class ReplayCameraMotion:
+    """Prepare a pose synchronously from retained replay frames."""
+
+    def __init__(self, emit):
+        self._emit = emit
+        self._reference = None
+        self._pose = (np.eye(3), None, None)
+
+    def prepare(self, frame_id, capture_time, image, box, *, reseed=False):
+        started = monotonic()
+        if reseed:
+            self._reference = None
+            self._pose = (np.eye(3), None, None)
+        current = sample(image, box)
+        transform, inliers = None, 0
+        if self._reference is None:
+            self._reference = (capture_time, current)
+            self._pose = (np.eye(3), frame_id, capture_time)
+            outcome = "reference"
+        elif capture_time-self._reference[0] > params.CAMERA_MAX_GAP_SECONDS:
+            self._reference = (capture_time, current)
+            outcome = "reference_after_gap"
+        else:
+            try:
+                transform, inliers = fit(self._reference[1], current)
+            except cv2.error as error:
+                self._emit("camera_motion_error", frame_id=frame_id, error=str(error))
+            outcome = "held"
+            if transform is not None:
+                self._pose = (transform @ self._pose[0], frame_id, capture_time)
+                self._reference = (capture_time, current)
+                outcome = "accepted"
+        self._emit("camera_motion", frame_id=frame_id, inliers=inliers, outcome=outcome,
+                   duration_ms=(monotonic()-started)*1000,
+                   transform=None if transform is None else transform.tolist())
+        return self._pose
 
 
 class CameraMotion:

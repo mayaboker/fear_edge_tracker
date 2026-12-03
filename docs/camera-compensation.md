@@ -46,6 +46,8 @@ The average anchor moved about **1.52 px right and 2.55 px down** between the tw
 
 ## When a pose reaches the pipeline
 
-Camera compensation defaults to off in [parameters.py](../src/fear_edge_tracker/parameters.py). When enabled, the background worker has a single pending-frame slot and samples at up to 12 Hz. A submitted frame uses the pose already available when it arrives. It can therefore use an older pose, and a pose computed later affects only subsequent frame submissions. Full frames are never warped by this path.
+When camera compensation is enabled, replay and debug estimate a pose for each retained frame before submitting it. Successful fits use that frame’s timestamp, so the published pose age is zero. On a failed fit the example holds the last accepted pose, retries against the last reference within the configured gap, then starts a new reference if the gap is exceeded. A new seed resets the pose to identity.
+
+Library callers can continue using the background worker, which has one pending-frame slot and uses the configured rate limit. In that mode a submitted frame uses the latest completed pose, which can come from an earlier frame. Callers that compute their own poses can select prepared pose mode and supply the matrix, source frame ID, and timestamp on each submission. Neither path warps the full image. The camera controls are in [parameters.py](../src/fear_edge_tracker/parameters.py).
 
 In JSON Lines logs, check `camera_compensation` on `pipeline_started`, `inliers` and `transform` on `camera_motion`, and `pose_frame` and `pose_age` on `result_published`. These fields show whether compensation was enabled, whether the estimator found a transform, and how old the pose was when Kalman used it.

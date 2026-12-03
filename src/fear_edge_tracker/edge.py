@@ -25,7 +25,8 @@ class EdgeTracker:
                  history_seconds=params.HISTORY_SECONDS, tracker_score=params.TRACKER_SCORE,
                  appearance=params.APPEARANCE_THRESHOLD,
                  appearance_gap=params.APPEARANCE_GAP, camera_compensation=params.CAMERA_COMPENSATION,
-                 startup_seconds=params.STALL_SECONDS, recovery_crop_scale=1, log=None, clock=monotonic):
+                 startup_seconds=params.STALL_SECONDS, recovery_crop_scale=1, prepared_camera_pose=False,
+                 log=None, clock=monotonic):
         if not isfinite(history_seconds) or not 0 < freshness_seconds <= history_seconds:
             raise ValueError("Require 0 < freshness_seconds <= history_seconds < infinity")
         if not all(isfinite(value) for value in (tracker_score, appearance, appearance_gap)) or not (
@@ -53,14 +54,16 @@ class EdgeTracker:
         self._target = self._serial = 0
         self._active = self._started = None
         self._camera = None
-        if camera_compensation:
+        self._prepared_camera_pose = prepared_camera_pose
+        if camera_compensation and not prepared_camera_pose:
             from .camera import CameraMotion
             self._camera = CameraMotion(self._emit)
         self._reset()
         self._emit("pipeline_started", freshness_seconds=self._freshness, history_seconds=self._history,
                    tracker_score=self._score, appearance=self._appearance, appearance_gap=self._gap,
                    stall_seconds=params.STALL_SECONDS, startup_seconds=self._startup_seconds, inference_factory=repr(inference_factory),
-                   camera_compensation=camera_compensation)
+                   camera_compensation=camera_compensation or prepared_camera_pose,
+                   camera_pose_mode="prepared" if prepared_camera_pose else "background" if self._camera else "off")
         self._supervisor = Thread(target=self._supervise, daemon=True)
         self._supervisor.start()
 
@@ -141,10 +144,23 @@ class EdgeTracker:
         return Detection(tuple(map(float, box)), seed.class_id, seed.score)
 
     def submit(self, frame_id: int, capture_time: float, frame: np.ndarray, *,
-               seed: Detection | None = None, debug: bool = False) -> TrackingResult:
-        """Publish one immutable estimate and offer the copied frame for inference."""
+               seed: Detection | None = None, debug: bool = False, camera_pose=None) -> TrackingResult:
+        """Publish one estimate. Prepared poses are (matrix, source frame ID, capture time)."""
         if type(frame_id) is not int or not isfinite(capture_time):
             raise ValueError("Expected integer frame ID and finite capture time")
+        if self._prepared_camera_pose != (camera_pose is not None):
+            raise ValueError("Supply camera_pose only in prepared camera pose mode")
+        if camera_pose is not None:
+            matrix, pose_id, pose_time = camera_pose
+            matrix = np.array(matrix, dtype=float, copy=True)
+            if (matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+                    or not np.allclose(matrix[2], (0., 0., 1.))
+                    or not np.allclose(matrix[:2, :2].T @ matrix[:2, :2], np.eye(2))
+                    or np.linalg.det(matrix[:2, :2]) <= 0
+                    or type(pose_id) is not int or pose_id > frame_id
+                    or not isfinite(pose_time) or pose_time > capture_time):
+                raise ValueError("Expected a rigid camera pose from this frame or an earlier frame")
+            camera_pose = (matrix, pose_id, pose_time)
         if not isinstance(frame, np.ndarray) or frame.dtype != np.uint8 or frame.ndim != 3 or (
             frame.shape[2] != 3 or min(frame.shape[:2]) == 0
         ):
@@ -163,7 +179,12 @@ class EdgeTracker:
                 self._reset()
                 self._class_id = seed.class_id
             self._latest_id, self._latest_time = frame_id, float(capture_time)
-            pose, pose_frame, pose_time = self._camera.pose() if self._camera else (np.eye(3), None, None)
+            if camera_pose is not None:
+                pose, pose_frame, pose_time = camera_pose
+            elif self._camera is not None:
+                pose, pose_frame, pose_time = self._camera.pose()
+            else:
+                pose, pose_frame, pose_time = np.eye(3), None, None
             packet = Frame(frame_id, float(capture_time), image, seed, self._target,
                            self._class_id, pose, pose_frame, pose_time)
             was_lost = self._status == "lost"

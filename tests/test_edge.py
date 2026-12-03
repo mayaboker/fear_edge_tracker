@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from fear_edge_tracker import Detection, EdgeTracker, parameters
+from fear_edge_tracker.camera import ReplayCameraMotion
 
 SEED = Detection((12, 12, 8, 8), 3)
 
@@ -46,6 +47,27 @@ class FakeModels:
                 return [Detection((image.shape[1]-8, 8, 8, 20), 3)]
             return [Detection((12, 12, 20, 20), 3)]
         return [Detection((4, 4, 8, 8), 3)]
+
+
+class ReplayCameraMotionTests(unittest.TestCase):
+    def test_hold_rebase_and_reseed(self):
+        emit = Mock()
+        camera = ReplayCameraMotion(emit)
+        image = np.zeros((64, 64, 3), dtype=np.uint8)
+        delta = np.eye(3)
+        delta[0, 2] = 5
+        with patch("fear_edge_tracker.camera.fit", side_effect=[(None, 0), (delta, 20), (delta, 20)]) as fit:
+            self.assertEqual(camera.prepare(0, 0, image, None)[1:], (0, 0))
+            self.assertEqual(camera.prepare(2, .06, image, None)[1:], (0, 0))
+            pose = camera.prepare(4, .12, image, None)
+            self.assertEqual(pose[1:], (4, .12))
+            self.assertEqual(pose[0][0, 2], 5)
+            self.assertEqual(camera.prepare(12, .40, image, None)[1:], (4, .12))
+            self.assertEqual(camera.prepare(14, .46, image, None)[0][0, 2], 10)
+            reset = camera.prepare(16, .52, image, SEED.box, reseed=True)
+            self.assertEqual(reset[1:], (16, .52))
+            np.testing.assert_array_equal(reset[0], np.eye(3))
+            self.assertEqual(fit.call_count, 3)
 
 
 class EdgeTests(unittest.TestCase):

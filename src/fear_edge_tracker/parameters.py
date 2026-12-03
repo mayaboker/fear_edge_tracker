@@ -137,11 +137,11 @@ MEASUREMENT_VARIANCE = (4., 4., .08, .08)
 # seed area squared.
 INITIAL_VELOCITY_VARIANCE = (2500., 2500., 2.)
 
-# Background camera motion compensation.
-# Enable background camera motion estimation and stabilized tracking by default.
+# Enable camera compensation by default. Replay prepares a pose for each retained frame.
+# Library callers without prepared poses use the background estimator.
 CAMERA_COMPENSATION = True
 
-# Maximum number of camera motion samples processed per capture second.
+# Maximum background camera samples per capture second. Prepared replay poses use the retained frame rate.
 CAMERA_MAX_RATE_HZ = 15
 
 # Largest capture-time gap allowed between frames used to fit camera motion.
@@ -240,7 +240,7 @@ DETECTOR_PADDING = 114
 
 # Source frames per submitted replay frame. Use 1, 2, 3, or 4 for full, half, third, or quarter rate.
 # Both replay modes preserve source timestamps and multiply YOLO recovery crop dimensions by this stride.
-REPLAY_FRAME_STRIDE = 1
+REPLAY_FRAME_STRIDE = 2
 
 # Number of recent publications used to measure overall and Kalman output FPS. Use at least two.
 OUTPUT_FPS_SAMPLE_COUNT = 16
