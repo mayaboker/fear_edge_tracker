@@ -25,6 +25,12 @@ FEAR_SEARCH_MOTION_MAX_GAP_SECONDS = .25
 # Minimum IoU between consecutive stabilized FEAR boxes before using their center displacement as velocity.
 FEAR_SEARCH_MOTION_MIN_IOU = .20
 
+# Minimum center error, in last accepted box diagonals, for an appearance-backed jump.
+FEAR_JUMP_MIN_DISTANCE = .65
+
+# Minimum drop in cosine similarity relative to the preceding accepted FEAR result for a jump.
+FEAR_JUMP_MIN_APPEARANCE_DROP = .12
+
 # Minimum overlap with the projected estimate for each FEAR recovery confirmation.
 RECOVERY_CONFIRMATION_IOU = .25
 

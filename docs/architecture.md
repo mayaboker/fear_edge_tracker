@@ -62,7 +62,7 @@ flowchart LR
 | `lost` | Recovery is active. Any returned box is a prediction until FEAR confirms recovery. |
 | `stalled` | The inference worker stalled or failed. The application can request a replacement and submit a new seed once it is ready. |
 
-Normal tracking accepts valid FEAR boxes that meet the confidence threshold. IoU with the prediction and motion distance are recorded for diagnostics. With the default low-score trigger enabled, a valid FEAR result below the threshold enters `lost` and schedules YOLO on the next eligible frame. Repeated invalid inference results or an expired measurement can also cause loss.
+Normal tracking accepts valid FEAR boxes that meet the confidence threshold. IoU with the prediction and motion distance are recorded for diagnostics. With the default low-score trigger enabled, a valid FEAR result below the threshold enters `lost` and schedules YOLO on the next eligible frame. Repeated invalid inference results or an expired measurement can also cause loss. A sudden jump combined with an appearance drop rejects the FEAR box before updating Kalman and starts an appearance-verified YOLO search from the last accepted FEAR box.
 
 [The recovery worker](../src/fear_edge_tracker/worker.py) first tries a crop around the FEAR box that triggered a low-score loss, when it is still fresh. It estimates direction from consecutive overlapping FEAR boxes and uses that direction to allocate crop padding. The regular Kalman crop uses predicted position, velocity, and uncertainty. A clipped detection can trigger an expanded crop, and two consistent weak FEAR boxes can supply a fallback search hint. All crops are bounded by the frame dimensions and the configured cap.
 

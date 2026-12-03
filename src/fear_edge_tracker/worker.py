@@ -17,6 +17,7 @@ class Job:
     trusted_id: int | None
     weak_hint: object
     fear_search: object = None
+    jump_recovery: bool = False
 
 
 def similarity(a, b):
@@ -30,12 +31,15 @@ def recovery_regions(job, *, include_retry=False):
     height, width = frame.image.shape[:2]
     box, sigma, velocity = job.estimate.geometry(frame.pose)
     modes = [("primary", box, velocity)]
-    if job.fear_search is not None:
+    if job.jump_recovery:
+        box, velocity = job.fear_search
+        modes = [("tracker_jump", box, velocity)]
+    elif job.fear_search is not None:
         anchor, measured_velocity = job.fear_search
         modes.insert(0, ("fear_low_score", anchor, (0., 0.) if measured_velocity is None else measured_velocity))
     if include_retry:
         modes.append(("expanded", box, velocity))
-    if job.weak_hint is not None:
+    if job.weak_hint is not None and not job.jump_recovery:
         modes.append(("weak_fear_hint", job.weak_hint, (0., 0.)))
     regions = []
     for mode, anchor, direction in modes:
@@ -109,7 +113,7 @@ def detect(backend, job, templates, appearance, gap):
             edges = clipped_edges(detection.box, crop, job.reference)
             if any(edges):
                 record.update(reason="clipped_candidate", clipped_edges=edges)
-                if mode == "primary" and (clipped is None or detection.score > clipped[0]):
+                if mode in ("primary", "tracker_jump") and (clipped is None or detection.score > clipped[0]):
                     clipped = (detection.score, edges)
                 continue
             limit = params.RECOVERY_MAX_SIZE_RATIO
@@ -133,7 +137,7 @@ def detect(backend, job, templates, appearance, gap):
         if len(verified) > 1:
             for item in verified:
                 item[-1]["reason"] = "ambiguous_appearance"
-        if not verified and not fallback:
+        if not verified and not fallback and not job.jump_recovery:
             matches = [item for item in eligible if item[1]]
             if len(matches) == 1 and matches[0][2] >= params.CONFIDENCE_FALLBACK_SCORE:
                 matches[0][-1]["reason"] = "selected_confidence_fallback"

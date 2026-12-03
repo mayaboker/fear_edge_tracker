@@ -1,7 +1,7 @@
 """Frame publication, selection state, and inference supervision."""
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from math import isfinite
+from math import hypot, isfinite
 import multiprocessing as mp
 from threading import Condition, Thread
 from time import monotonic
@@ -72,7 +72,8 @@ class EdgeTracker:
         self._seed = self._pending = self._estimate = self._measurement = None
         self._reference = self._template = self._trusted = self._class_id = None
         self._weak_observation = self._weak_hint = None
-        self._last_fear_box = self._fear_search_anchor = None
+        self._last_fear_box = self._fear_search_anchor = self._jump_anchor = None
+        self._accepted_fear = []
         self._rejections = self._confirmations = 0
         self._detector_turn = True
         self._last_decision = self._last_tracker_decision = None
@@ -190,6 +191,7 @@ class EdgeTracker:
         return TrackingResult(frame.id, frame.time, frame.target, box, status, self._measurement, age, sigma)
 
     def _lost(self):
+        self._accepted_fear.clear()
         self._confirmations = 0
         self._detector_turn = True
         self._template = self._trusted
@@ -223,7 +225,7 @@ class EdgeTracker:
                         hint = self._fresh_hint(next_capture_time, frame.pose)
                         job = Job(0, frame, next_operation, planned, self._reference, self._template,
                                   self._trusted, hint,
-                                  self._fear_search_region(next_capture_time, frame.pose))
+                                  self._fear_search_region(next_capture_time, frame.pose), self._jump_anchor is not None)
                         preview_crops = recovery_regions(job)
                         previews = [crop["box"] for crop in preview_crops]
                     else:
@@ -244,6 +246,9 @@ class EdgeTracker:
         return None
 
     def _fear_search_region(self, capture_time, pose):
+        if self._jump_anchor is not None:
+            box, velocity = self._jump_anchor
+            return map_box(box, pose), pose[:2, :2] @ velocity
         if self._fear_search_anchor is None:
             return None
         time, box, velocity = self._fear_search_anchor
@@ -300,7 +305,7 @@ class EdgeTracker:
         if mode == "detect":
             self._fear_search_anchor = None
         self._active = Job(self._serial, frame, mode, prediction, self._reference,
-                           self._template, self._trusted, hint, fear_search)
+                           self._template, self._trusted, hint, fear_search, self._jump_anchor is not None)
         return self._active
 
     def _commit(self, job, response):
@@ -348,6 +353,28 @@ class EdgeTracker:
         if age > self._freshness:
             self._lost()
 
+    def _detect_fear_jump(self, capture_time, box, response):
+        appearance = response.get("appearance")
+        if len(self._accepted_fear) < 2 or appearance is None or not isfinite(appearance):
+            return False
+        (older_time, older, _), (previous_time, previous, previous_appearance) = self._accepted_fear
+        window = params.FEAR_SEARCH_MOTION_MAX_GAP_SECONDS
+        if not (0 < previous_time-older_time <= window and 0 < capture_time-previous_time <= window):
+            return False
+        center = observation(previous)[:2]
+        velocity = (center-observation(older)[:2])/(previous_time-older_time)
+        expected = center+velocity*(capture_time-previous_time)
+        distance = float(np.linalg.norm(observation(box)[:2]-expected)/hypot(*previous[2:]))
+        drop = float(previous_appearance-appearance)
+        response.update(jump_distance=distance, jump_distance_threshold=params.FEAR_JUMP_MIN_DISTANCE,
+                        jump_appearance_drop=drop, jump_appearance_drop_threshold=params.FEAR_JUMP_MIN_APPEARANCE_DROP)
+        if distance < params.FEAR_JUMP_MIN_DISTANCE or drop < params.FEAR_JUMP_MIN_APPEARANCE_DROP:
+            return False
+        self._jump_anchor = (previous, velocity)
+        self._last_fear_box = self._weak_observation = self._weak_hint = self._fear_search_anchor = None
+        self._lost()
+        return True
+
     def _commit_track(self, job, response, box, stabilized, age):
         lost = self._status == "lost"
         response.update(score_threshold=self._score, appearance_threshold=self._appearance,
@@ -361,6 +388,9 @@ class EdgeTracker:
             response["prediction_iou"] = overlap
             response["motion_distance"] = job.estimate.distance_squared(stabilized)
         score_ok = box is not None and score >= self._score
+        if score_ok and not lost and self._detect_fear_jump(job.frame.time, stabilized, response):
+            response["reason"] = "tracker_jump"
+            return "tracker_jump"
         recovery_ok = (age <= self._freshness and response.get("appearance", -1.) >= self._appearance
                        and overlap >= params.RECOVERY_CONFIRMATION_IOU)
         if not score_ok or (lost and not recovery_ok):
@@ -393,6 +423,12 @@ class EdgeTracker:
                 self._detector_turn = False
                 return "confirmation_pending"
             self._template = job.id
+            self._jump_anchor = None
+        appearance = response.get("appearance")
+        if appearance is not None and isfinite(appearance):
+            self._accepted_fear = [*self._accepted_fear[-1:], (job.frame.time, stabilized, appearance)]
+        else:
+            self._accepted_fear.clear()
         self._trusted, self._reference = job.id, box
         self._set_status("tracking")
         return "accepted"

@@ -11,13 +11,15 @@ SEED = Detection((12, 12, 8, 8), 3)
 
 class FakeModels:
     def template(self, image, box):
+        if image[0, 0, 0] in (13, 14):
+            return np.array([1., 0., 0., 0.])
         return np.ones(4)
 
     def track(self, image, prediction, template):
         mode = image[0, 0, 0]
         if mode == 1:
             time.sleep(.15)
-        if mode == 2:
+        if mode in (2, 14):
             return (40, 40, 8, 8), .99
         if mode == 3:
             return prediction, .1
@@ -206,6 +208,42 @@ class EdgeTests(unittest.TestCase):
         attempted = self.edge.last_decision["search_crops"]
         self.assertEqual([region["mode"] for region in attempted], ["fear_low_score", "primary"])
         self.assertEqual(attempted[0]["box"], crop["box"])
+
+    def test_jump_guard_requires_both_signals(self):
+        for mode in (2, 13):
+            with self.subTest(mode=mode):
+                self.edge.reset_selection()
+                offset = mode*10
+                self.submit(offset, seed=SEED)
+                self.idle()
+                for index in (offset+1, offset+2, offset+3):
+                    self.submit(index, mode if index == offset+3 else 0)
+                    self.idle()
+                self.assertEqual(self.edge.last_decision["decision"], "accepted")
+
+    def test_jump_recovery_holds_last_good_anchor_after_miss(self):
+        self.start_seed()
+        for index in (1, 2):
+            self.submit(index)
+            self.idle()
+        frame = self.submit(3, 14, debug=True)
+        self.idle()
+        snapshot = self.edge.debug_snapshot(frame, 4/30)
+        self.assertEqual(snapshot["loss"]["reason"], "tracker_jump")
+        self.assertEqual(snapshot["result"].measurement_frame, 2)
+        self.assertEqual(self.edge._trusted, 3)
+        self.assertEqual(snapshot["preview_crops"][0]["motion"][0], (16., 16.))
+        self.submit(4, 9)
+        self.idle()
+        self.assertEqual(self.edge.last_decision["decision"], "no_match")
+        self.submit(5, 3)
+        self.idle()
+        self.submit(6)
+        self.idle()
+        detail = self.edge.last_decision
+        self.assertEqual(detail["search_crops"][0]["mode"], "tracker_jump")
+        self.assertEqual(detail["search_crops"][0]["motion"][0], (16., 16.))
+        self.assertEqual(detail["decision"], "detector_correction")
 
     def test_debug_freshness_loss_defers_detector(self):
         self.start_seed()

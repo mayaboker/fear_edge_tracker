@@ -162,7 +162,7 @@ def report_debug(snapshot):
     reason = failure.get("reason") or detail.get("reason") or outcome
     metrics = {key: value for key, value in {**detail, **failure}.items()
                if key.endswith("_threshold") or key in {"score", "prediction_iou", "motion_distance",
-                                                        "appearance", "age", "rejections", "error"}}
+                                                        "appearance", "age", "rejections", "error", "jump_distance", "jump_appearance_drop"}}
     if outcome == "no_match":
         metrics["candidate_reasons"] = [item["reason"] for item in detail.get("candidates", ())]
     logger.info("Frame {} {} {}", snapshot["result"].frame_id, reason, metrics)

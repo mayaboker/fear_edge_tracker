@@ -43,3 +43,5 @@
 - [0021 Continuous replay overlay](0021-continuous-replay-overlay.md) — Show the raw FEAR box and continue playback through loss. Implemented and verified. Commit pending.
 
 - [0022 Kalman process noise A/B](0022-kalman-process-noise-ab.md) — Compare center process noise on Car1 and Car9. Evaluated, existing default retained. Commit pending.
+
+- [0023 Tracker jump recovery](0023-tracker-jump-recovery.md) — Search from the last trusted FEAR position after a jump. Implemented and verified. Commit pending.
