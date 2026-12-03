@@ -39,3 +39,5 @@
 - [0019 Car9 replay task](0019-car9-replay-task.md) — Start Car9 in normal replay. Implemented and verified. Commit pending.
 
 - [0020 Project architecture document](0020-project-architecture-doc.md) — Explain the library and data flow. Implemented and verified. Commit pending.
+
+- [0021 Continuous replay overlay](0021-continuous-replay-overlay.md) — Show the raw FEAR box and continue playback through loss. Implemented and verified. Commit pending.

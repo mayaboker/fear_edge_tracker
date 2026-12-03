@@ -75,7 +75,7 @@ class EdgeTracker:
         self._last_fear_box = self._fear_search_anchor = None
         self._rejections = self._confirmations = 0
         self._detector_turn = True
-        self._last_decision = None
+        self._last_decision = self._last_tracker_decision = None
         self._debug_frame = self._debug_loss = None
         self._status = "acquiring"
         if self._camera is not None:
@@ -96,6 +96,12 @@ class EdgeTracker:
     def last_decision(self):
         with self._condition:
             return None if self._last_decision is None else self._last_decision.copy()
+
+    @property
+    def last_tracker_decision(self):
+        """Latest completed FEAR result for the active selection."""
+        with self._condition:
+            return None if self._last_tracker_decision is None else self._last_tracker_decision.copy()
 
     def _require_open(self):
         if self._closed:
@@ -445,6 +451,8 @@ class EdgeTracker:
                               pose_age=None if frame.pose_time is None else frame.time-frame.pose_time, **value)
                 if job.frame.target == self._target:
                     self._last_decision = detail
+                    if job.mode == "track" and decision not in ("expired", "discarded"):
+                        self._last_tracker_decision = detail
                 self._emit("measurement_decision", **detail)
                 self._active = self._started = None
             self._condition.notify_all()

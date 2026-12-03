@@ -70,7 +70,7 @@ YOLO candidates are checked for class, size, appearance, and ambiguity. An appea
 
 ## Running and tuning
 
-- **Replay Car1** and **Replay Car9** propose a YOLO target on the first frame. Press **Space** to confirm it and play at the source video cadence. The latest-frame queue can skip inference on intermediate frames.
+- **Replay Car1** and **Replay Car9** propose a YOLO target on the first frame. Press **Space** to confirm it and play at the source video cadence. The latest-frame queue can skip inference on intermediate frames. Replay shows the latest FEAR box with its source frame and continues playing during recovery.
 - **Debug Car1** starts from the first local annotation, processes one frame at a time, and pauses on loss. Press **N** to step or **Space** to resume. The view shows the raw FEAR box, Kalman estimate, YOLO search areas, candidate detections, and the motion-padding arrow.
 - Edit [`parameters.py`](../src/fear_edge_tracker/parameters.py) before launch to tune confidence, recovery crops, Kalman noise, and camera compensation. The configuration comments identify values that must match the exported models.
 - Use the [README](../README.md) for installation and [model preparation](../scripts/prepare_models.py). The physical RK3588 deployment has yet to be verified in this project. Car1 annotations are available locally, but frame alignment beyond the initial seed must be verified before scoring identity or IoU.

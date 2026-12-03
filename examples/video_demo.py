@@ -53,17 +53,22 @@ def status_line(frame_id, fps, status, reason="", score=None):
     return f"Frame {frame_id:5d}  |  Source FPS {fps:6.2f}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}"
 
 
-def show(image, result, decision, fps):
+def show(image, result, decision, fps, *, tracker_decision=None):
     display = image.copy()
     reason, score = "", None
     if decision is not None and (decision["target_id"], decision["frame_id"]) == (result.target_id, result.frame_id):
         if decision["engine"] == "detect":
             draw_detections(display, decision)
-        else:
-            draw_box(display, decision.get("box"), FEAR_COLOR)
-            if decision["engine"] == "track":
-                score = decision.get("score")
         reason = decision["decision"]
+    if (tracker_decision is not None and tracker_decision["target_id"] == result.target_id
+            and tracker_decision["frame_id"] <= result.frame_id):
+        tracker_frame = tracker_decision["frame_id"]
+        box = tracker_decision.get("box")
+        draw_box(display, box, FEAR_COLOR)
+        if box is not None:
+            label(display, f"FEAR box from frame {tracker_frame}", (14, 49), FEAR_COLOR)
+        if tracker_frame == result.frame_id:
+            score = tracker_decision.get("score")
     draw_box(display, result.box, ESTIMATE_COLOR)
     label(display, status_line(result.frame_id, fps, result.status, reason, score), (14, 28))
     cv2.imshow(WINDOW, display)
@@ -258,7 +263,7 @@ def choose_replay_seed(capture, directory, engine, class_id):
 def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
     fps = capture.get(cv2.CAP_PROP_FPS) or 30.
     frame_id = 0
-    paused, step, reseed, armed = initial_frame is None, False, saved_seed is None, True
+    paused, step, reseed = initial_frame is None, False, saved_seed is None
     image = result = None
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     while True:
@@ -285,11 +290,6 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
             result = tracker.submit(frame_id, frame_id/fps, image, seed=seed)
             if stepping or seed is not None:
                 tracker.wait_idle()
-            if result.status == "tracking":
-                armed = True
-            elif result.status == "lost" and armed:
-                paused, armed = True, False
-                tracker.drop_pending()
             frame_id += 1
             step = False
         if tracker.worker_stalled:
@@ -298,7 +298,7 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None):
             if not tracker.wait_ready(12):
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
             paused, reseed = True, True
-        show(image, result, tracker.last_decision, fps)
+        show(image, result, tracker.last_decision, fps, tracker_decision=tracker.last_tracker_decision)
         delay = 30 if paused else max(1, round((1/fps-(monotonic()-start))*1000))
         key = cv2.waitKey(delay) & 255
         if key in (ord("q"), 27):

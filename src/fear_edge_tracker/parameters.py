@@ -13,7 +13,7 @@ HISTORY_SECONDS = 1.
 STALL_SECONDS = 10.
 
 # Minimum FEAR confidence in [0, 1] for accepting a tracking measurement.
-TRACKER_SCORE = .80
+TRACKER_SCORE = .75
 
 # Schedule YOLO on the next eligible frame after one valid below-threshold FEAR result.
 # Set False to use MAX_REJECTIONS for low scores during normal tracking.

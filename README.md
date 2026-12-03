@@ -78,7 +78,7 @@ Use `--reexport-visdrone` with `export-onnx` to generate and compare `visdrone-r
 
 ### Interactive replay
 
-From the runtime environment, launch the demo. YOLO proposes the highest-confidence detection of the selected class on frame zero. Press **Space** to confirm it and start playback, or **R** to draw a different box.
+From the runtime environment, launch the demo. YOLO proposes the highest-confidence detection of the selected class on frame zero. Press **Space** to confirm it and start playback, or **R** to draw a different box. Replay draws the latest raw FEAR box in orange with its source frame and the Kalman estimate in red. Playback continues during loss and YOLO recovery.
 
 ```sh
 uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
