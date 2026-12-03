@@ -1,6 +1,6 @@
 # FEAR Edge Tracker library
 
-Status: Implemented, deployment validation pending. Implementation commit: Pending.
+Status: Implemented, deployment validation pending. Implementation commit: 4ba609d04c96cb5887c01df2573f5bc27fd759d4.
 
 Build a Python 3.12 single-target library based on the [upstream pipeline](https://github.com/robobe/nano_tracker/blob/03c8a85f36f50eb60fdaf71a566b397d1c80a8af/docs/edge-video-tracking-pipeline-plan.md).
 
