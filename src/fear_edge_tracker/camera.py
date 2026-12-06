@@ -3,6 +3,7 @@ from threading import Condition, Thread
 from time import monotonic
 import cv2
 import numpy as np
+from loguru import logger
 
 from . import parameters as params
 
@@ -58,12 +59,14 @@ class ReplayCameraMotion:
 
     def __init__(self, emit):
         self._emit = emit
+        self._fit_error_reported = False
         self._reference = None
         self._pose = (np.eye(3), None, None)
 
     def prepare(self, frame_id, capture_time, image, box, *, reseed=False):
         started = monotonic()
         if reseed:
+            self._fit_error_reported = False
             self._reference = None
             self._pose = (np.eye(3), None, None)
         current = sample(image, box)
@@ -79,9 +82,13 @@ class ReplayCameraMotion:
             try:
                 transform, inliers = fit(self._reference[1], current)
             except cv2.error as error:
+                if not self._fit_error_reported:
+                    logger.warning("Replay camera fit failed at frame {}: {}", frame_id, error)
+                    self._fit_error_reported = True
                 self._emit("camera_motion_error", frame_id=frame_id, error=str(error))
             outcome = "held"
             if transform is not None:
+                self._fit_error_reported = False
                 self._pose = (transform @ self._pose[0], frame_id, capture_time)
                 self._reference = (capture_time, current)
                 outcome = "accepted"
@@ -121,6 +128,7 @@ class CameraMotion:
         previous = None
         generation = -1
         capture = 0.
+        fit_error_reported = False
         while True:
             with self._condition:
                 self._condition.wait_for(lambda: self._closed or self._pending is not None)
@@ -130,6 +138,7 @@ class CameraMotion:
                 self._pending = None
             if generation != current_generation:
                 generation, previous = current_generation, None
+                fit_error_reported = False
             dt = frame.time-capture
             if previous is not None and dt < 1/params.CAMERA_MAX_RATE_HZ:
                 continue
@@ -138,10 +147,14 @@ class CameraMotion:
                 transform, count = fit(previous, image) if previous is not None and dt <= params.CAMERA_MAX_GAP_SECONDS else (None, 0)
             except cv2.error as error:
                 transform, count = None, 0
+                if not fit_error_reported:
+                    logger.warning("Background camera fit failed at frame {}: {}", frame.id, error)
+                    fit_error_reported = True
                 self._emit("camera_motion_error", frame_id=frame.id, error=str(error))
             previous, capture = image, frame.time
             with self._condition:
                 if generation == self._generation and transform is not None:
+                    fit_error_reported = False
                     self._pose = (transform @ self._pose[0], frame.id, frame.time)
             self._emit("camera_motion", frame_id=frame.id, inliers=count,
                        transform=None if transform is None else transform.tolist())

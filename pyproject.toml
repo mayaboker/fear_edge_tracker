@@ -4,13 +4,13 @@ version = "0.1.0"
 description = "FEAR-XS edge video tracking with VisDrone recovery"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = ["numpy==1.26.4", "opencv-python==4.11.0.86"]
+dependencies = ["loguru>=0.7,<1", "numpy==1.26.4", "opencv-python==4.11.0.86"]
 
 [project.optional-dependencies]
 onnx = ["onnxruntime==1.23.2"]
 
 [dependency-groups]
-demo = ["click>=8,<9", "loguru>=0.7,<1"]
+demo = ["click>=8,<9"]
 models = [
     "hydra-core>=1.3,<1.4",
     "albumentations==1.3.1",

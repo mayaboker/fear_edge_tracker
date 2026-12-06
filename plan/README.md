@@ -65,3 +65,5 @@
 - [0032 Frame-aligned camera pose](0032-frame-aligned-camera-pose.md) — Estimate camera motion before replay submission. Implemented and tested. Commit pending.
 
 - [0033 Floorplan setup](0033-floorplan-setup.md) — Install the plugin and document local map generation and launch. Implemented. Commit pending.
+
+- [0034 Operational logging](0034-operational-logging.md) — Host-controlled Loguru diagnostics. Implemented and verified. Commit Pending.

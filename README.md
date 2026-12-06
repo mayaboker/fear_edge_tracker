@@ -84,6 +84,14 @@ From the runtime environment, launch the demo. YOLO proposes the highest-confide
 uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
 ```
 
+The replay demo configures console logging through `LOGGING_CONFIG` in
+[`examples/video_demo.py`](examples/video_demo.py). The default filter shows
+demo and tracker messages at INFO, including the library version and worker
+readiness after target selection. Set the `fear_edge_tracker` filter to
+WARNING for quieter output or DEBUG for recovery decisions. Applications embedding the library
+can configure their own Loguru handlers. The `--log` option controls the
+separate JSONL event file.
+
 Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, replay and debug fit the camera pose before submitting each retained frame. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
 
 ### Frame-exact debugging

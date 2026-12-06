@@ -5,6 +5,7 @@ import json
 from math import ceil, isfinite
 from os import getenv
 from pathlib import Path
+import sys
 from time import monotonic
 
 import click
@@ -15,6 +16,16 @@ from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, parameters
 from fear_edge_tracker.camera import ReplayCameraMotion
 from fear_edge_tracker.models import ModelFactory, Models
 
+LOGGING_CONFIG = {
+    "handlers": [
+        {
+            "sink": sys.stdout,
+            "level": 0,
+            "filter": {"": "INFO", "fear_edge_tracker": "INFO"},
+            "diagnose": False,
+        },
+    ],
+}
 WINDOW = "FEAR Edge Tracker"
 ENGINE_LABELS = {"onnx": "ONNX CPU", "rknn": "RKNN NPU", "rknn-sim": "RKNN Simulator"}
 FEAR_COLOR = (0, 165, 255)
@@ -282,7 +293,6 @@ def replay_debug(capture, tracker, class_id, saved_seed, log, *, title=WINDOW, c
                     log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")
         show_debug(image, snapshot, paused, processing, fps, trajectory=trajectory, input_fps=source.input_fps)
         if tracker.worker_stalled:
-            logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
             if not tracker.wait_ready():
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
@@ -369,7 +379,6 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, t
                 tracker.wait_idle()
             step = False
         if tracker.worker_stalled:
-            logger.warning("Inference worker reported {}", tracker.last_error)
             tracker.restart_worker()
             if not tracker.wait_ready():
                 raise RuntimeError(tracker.last_error or "Replacement worker did not become ready")
@@ -414,6 +423,7 @@ def main():
     options = CliParser.command()(standalone_mode=False)
     if not isinstance(options, dict):
         return
+    logger.configure(**LOGGING_CONFIG)
     video, engine = options["video"], options["engine"]
     title = scenario_title(video, engine, options["debug"])
     models = options["models"] or Path("models") / ("onnx" if engine == "rknn-sim" else engine)

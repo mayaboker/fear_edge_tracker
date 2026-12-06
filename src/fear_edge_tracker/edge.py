@@ -2,17 +2,24 @@
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, replace
+from importlib.metadata import PackageNotFoundError, version
 from math import hypot, isfinite
 import multiprocessing as mp
 from threading import Condition, Thread
 from time import monotonic
 import numpy as np
+from loguru import logger
 
 from . import parameters as params
 from .motion import Estimate, clip, iou, map_box, observation
 from .pipeline import Frame, InferenceInbox
 from .types import Detection, InferenceBackend, TrackingResult
 from .worker import Job, recovery_regions, run_worker
+
+try:
+    PACKAGE_VERSION = version("fear-edge-tracker")
+except PackageNotFoundError:
+    PACKAGE_VERSION = "unknown"
 
 def _sample_fps(samples, now):
     samples.append(now)
@@ -66,6 +73,8 @@ class EdgeTracker:
                    camera_pose_mode="prepared" if prepared_camera_pose else "background" if self._camera else "off")
         self._supervisor = Thread(target=self._supervise, daemon=True)
         self._supervisor.start()
+        logger.info("FEAR Edge Tracker {} initialized, camera pose mode={}", PACKAGE_VERSION,
+                    "prepared" if prepared_camera_pose else "background" if self._camera else "off")
 
     def _emit(self, event, **fields):
         if self._log is not None:
@@ -129,6 +138,7 @@ class EdgeTracker:
         with self._condition:
             self._require_open()
             if not self._replace:
+                logger.info("Inference worker restart requested")
                 self._replace = self._stalled = True
                 self._condition.notify_all()
 
@@ -215,7 +225,7 @@ class EdgeTracker:
             age = frame.time-self._estimate.time
             box, sigma, _ = self._estimate.predict(frame.time).geometry(frame.pose)
             if age > self._freshness and self._status in ("tracking", "coasting"):
-                self._lost()
+                self._lost("measurement expired")
         status = "stalled" if self._stalled else self._status
         now = self._clock()
         output_fps = _sample_fps(self._publication_times, now)
@@ -223,7 +233,9 @@ class EdgeTracker:
         return TrackingResult(frame.id, frame.time, frame.target, box, status, self._measurement, age, sigma,
                               output_fps=output_fps, kalman_fps=kalman_fps)
 
-    def _lost(self):
+    def _lost(self, reason):
+        if self._status != "lost":
+            logger.warning("Tracking lost for target {} at frame {}: {}", self._target, self._latest_id, reason)
         self._accepted_fear.clear()
         self._confirmations = 0
         self._detector_turn = True
@@ -232,9 +244,15 @@ class EdgeTracker:
 
     def _watchdog(self):
         deadline = params.STALL_SECONDS if self._ready else self._startup_seconds
-        if self._started is not None and not self._stalled and self._clock()-self._started >= deadline:
+        if self._started is None or self._stalled:
+            return
+        elapsed = self._clock()-self._started
+        if elapsed >= deadline:
             self._stalled = True
             self._last_error = "Inference worker stalled"
+            if self._active is not None:
+                logger.error("Inference watchdog stalled job {} at frame {} ({}) after {:.3f}s, limit {:.3f}s",
+                             self._active.id, self._active.frame.id, self._active.mode, elapsed, deadline)
             self._emit("worker_stalled", job_id=self._active.id if self._active else None)
 
     def debug_snapshot(self, result, next_capture_time):
@@ -351,7 +369,7 @@ class EdgeTracker:
             return "discarded"
         if job.mode != "seed" and age > self._history:
             if self._status == "lost" and job.mode == "track":
-                self._lost()
+                self._lost("expired recovery result")
             return "expired"
         if "error" in response:
             self._last_error = response["error"]
@@ -386,8 +404,9 @@ class EdgeTracker:
         self._reference = box
         self._template = self._trusted = job.id
         self._set_status("tracking")
+        logger.info("Tracking acquired for target {} at frame {}", self._target, job.frame.id)
         if age > self._freshness:
-            self._lost()
+            self._lost("seed measurement expired")
 
     def _detect_fear_jump(self, capture_time, box, response):
         appearance = response.get("appearance")
@@ -408,7 +427,7 @@ class EdgeTracker:
             return False
         self._jump_anchor = (previous, velocity)
         self._last_fear_box = self._weak_observation = self._weak_hint = self._fear_search_anchor = None
-        self._lost()
+        self._lost("FEAR jump with appearance drop")
         return True
 
     def _commit_track(self, job, response, box, stabilized, age):
@@ -445,7 +464,7 @@ class EdgeTracker:
             if early_yolo:
                 self._fear_search_anchor = (job.frame.time, stabilized, fear_velocity)
             if lost or early_yolo or self._rejections >= params.MAX_REJECTIONS:
-                self._lost()
+                self._lost(reason)
             else:
                 self._set_status("coasting")
             return "confirmation_rejected" if score_ok else "low_score_or_invalid"
@@ -467,6 +486,8 @@ class EdgeTracker:
             self._accepted_fear.clear()
         self._trusted, self._reference = job.id, box
         self._set_status("tracking")
+        if lost:
+            logger.info("Tracking recovered for target {} at frame {}", self._target, job.frame.id)
         return "accepted"
 
     def drop_pending(self):
@@ -494,6 +515,10 @@ class EdgeTracker:
 
     def _read(self, connection, replacing):
         event, value = connection.recv()
+        if event not in ("ready", "fatal", "started", "result"):
+            raise RuntimeError(f"Unexpected inference worker event: {event!r}")
+        if event == "result" and (not isinstance(value, dict) or "box" not in value):
+            raise RuntimeError("Inference worker returned an invalid result")
         with self._condition:
             if event == "ready":
                 self._ready = True
@@ -502,6 +527,7 @@ class EdgeTracker:
                     self._reset()
                     self._replace = self._stalled = False
                     self._emit("worker_restarted", target_id=self._target)
+                logger.info("Replacement inference worker ready" if replacing else "Inference worker ready")
             elif event == "fatal":
                 raise RuntimeError(value)
             elif event == "started":
@@ -513,7 +539,13 @@ class EdgeTracker:
                 job = self._active
                 elapsed_ms = None if self._started is None else (self._clock()-self._started)*1000
                 status_before = self._status
+                if "error" in value:
+                    logger.error("Inference job {} at frame {} ({}) failed: {}",
+                                 job.id, job.frame.id, job.mode, value["error"])
                 decision = self._commit(job, value)
+                if decision in ("expired", "discarded", "no_match", "confirmation_rejected", "low_score_or_invalid"):
+                    logger.debug("Inference job {} at frame {} ({}): {}", job.id, job.frame.id,
+                                 job.mode, value.get("reason", decision))
                 if (status_before != "lost" and self._status == "lost"
                         and self._debug_frame is job.frame):
                     self._debug_loss = dict(reason=value.get("reason", decision))
@@ -547,6 +579,8 @@ class EdgeTracker:
                     self._started = self._clock()
                 self._drive(parent, replacing)
             except (OSError, EOFError, RuntimeError, TypeError, AttributeError, ValueError) as error:
+                logger.opt(exception=True).error("Inference worker {} failed: {}",
+                                                 "runtime" if self._ready else "startup", error)
                 with self._condition:
                     self._last_error = str(error) or "Inference process exited"
                     self._stalled = True
@@ -558,9 +592,11 @@ class EdgeTracker:
                 if process.pid is not None:
                     process.join(params.WORKER_EXIT_GRACE_SECONDS)
                     if process.is_alive():
+                        logger.warning("Terminating inference worker PID {}", process.pid)
                         process.terminate()
                         process.join(params.WORKER_TERMINATE_GRACE_SECONDS)
                     if process.is_alive():
+                        logger.warning("Killing inference worker PID {}", process.pid)
                         process.kill()
                         process.join()
                     process.close()
