@@ -71,3 +71,7 @@
 - [0035 Tracking recovery guide](0035-tracking-recovery-guide.md) — Explain Car1 loss, YOLO search, and FEAR confirmation with screenshots. Implemented and verified. Commit Pending.
 
 - [0036 Project JSONL output](0036-project-jsonl-output.md) — Save VS Code task logs under project output. Implemented and verified. Commit Pending.
+
+- [0037 Hide low-confidence FEAR boxes](0037-hide-low-confidence-fear-box.md) — Hide rejected low-score orange measurements in replay and debug. Implemented and verified. Commit Pending.
+
+- [0038 Car1 replay JSONL](0038-car1-replay-jsonl.md) — Enable project output logs for plain Replay Car1. Implemented and verified. Commit Pending.

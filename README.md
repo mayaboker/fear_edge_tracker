@@ -78,7 +78,7 @@ Use `--reexport-visdrone` with `export-onnx` to generate and compare `visdrone-r
 
 ### Interactive replay
 
-From the runtime environment, launch the demo. YOLO proposes the highest-confidence detection of the selected class on frame zero. Press **Space** to confirm it and start playback, or **R** to draw a different box. Replay draws the latest raw FEAR box in orange with its source frame and the Kalman estimate in red. Playback continues during loss and YOLO recovery.
+From the runtime environment, launch the demo. YOLO proposes the highest-confidence detection of the selected class on frame zero. Press **Space** to confirm it and start playback, or **R** to draw a different box. Replay draws the latest FEAR box in orange with its source frame when its score meets the tracking threshold. The Kalman estimate is red. Playback continues during loss and YOLO recovery.
 
 ```sh
 uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
@@ -90,8 +90,8 @@ demo and tracker messages at INFO, including the library version and worker
 readiness after target selection. Set the `fear_edge_tracker` filter to
 WARNING for quieter output or DEBUG for recovery decisions. Applications embedding the library
 can configure their own Loguru handlers. The `--log` option controls the
-separate JSONL event file. VS Code tasks that enable JSONL print the path to a new
-run directory under `output/`. The Radxa task writes under `output/` in the
+separate JSONL event file. The VS Code **Replay Car1** task writes JSONL automatically and prints the
+path to its new run directory under `output/`. The Radxa task writes under `output/` in the
 remote checkout.
 
 Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, replay and debug fit the camera pose before submitting each retained frame. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.

@@ -4,15 +4,10 @@
     {
       "label": "FEAR Edge Tracker: Replay Car1",
       "type": "process",
-      "command": "uv",
+      "command": "bash",
       "args": [
-        "run",
-        "--no-sync",
-        "python",
-        "examples/video_demo.py",
-        "data/car1.mp4",
-        "--class-id",
-        "3"
+        "-c",
+        "mkdir -p output && log_dir=$(mktemp -d \"$PWD/output/fear-edge-car1-replay.XXXXXXXX\") || exit 1; log_path=\"$log_dir/car1.jsonl\"; printf \"Replay log: %s\\n\" \"$log_path\"; exec uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log \"$log_path\""
       ],
       "options": {
         "cwd": "${workspaceFolder}"

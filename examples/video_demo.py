@@ -115,6 +115,14 @@ def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None
             f"  |  Kalman FPS {kalman:>6}  |  FEAR {confidence:>5}  |  {reason:28s}  |  {status}")
 
 
+def visible_fear_box(decision):
+    score = decision.get("score")
+    threshold = decision.get("score_threshold", parameters.TRACKER_SCORE)
+    if score is not None and isfinite(score) and score >= threshold:
+        return decision.get("box")
+    return None
+
+
 def show(image, result, decision, fps, *, tracker_decision=None, input_fps=None):
     display = image.copy()
     reason, score = "", None
@@ -125,7 +133,7 @@ def show(image, result, decision, fps, *, tracker_decision=None, input_fps=None)
     if (tracker_decision is not None and tracker_decision["target_id"] == result.target_id
             and tracker_decision["frame_id"] <= result.frame_id):
         tracker_frame = tracker_decision["frame_id"]
-        box = tracker_decision.get("box")
+        box = visible_fear_box(tracker_decision)
         draw_box(display, box, FEAR_COLOR)
         if box is not None:
             label(display, f"FEAR box from frame {tracker_frame}", (14, 49), FEAR_COLOR)
@@ -202,7 +210,7 @@ def show_debug(image, snapshot, paused, processing, fps, *, trajectory=(), input
     loss = snapshot["loss"] or {}
     engine = detail.get("engine")
     if engine == "track":
-        draw_box(display, detail.get("box"), FEAR_COLOR)
+        draw_box(display, visible_fear_box(detail), FEAR_COLOR)
     if engine == "detect":
         draw_detections(display, detail)
     previewing = paused and not processing and result.status == "lost"
