@@ -63,3 +63,5 @@
 - [0031 Pipeline data flow](0031-pipeline-data-flow.md) — Separate ingress, scheduling, and measurement commit while preserving FEAR behavior. Implemented. Hardware verification pending. Commit pending.
 
 - [0032 Frame-aligned camera pose](0032-frame-aligned-camera-pose.md) — Estimate camera motion before replay submission. Implemented and tested. Commit pending.
+
+- [0033 Floorplan setup](0033-floorplan-setup.md) — Install the plugin and document local map generation and launch. Implemented. Commit pending.

@@ -100,6 +100,23 @@
         "panel": "dedicated"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "FEAR Edge Tracker: Start Floorplan",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "-c",
+        "if [ ! -f floorplan/serve.mjs ]; then printf \"%s\\n\" \"Floorplan map is missing. Follow the steps in docs/floorplan.md to generate it.\" >&2; exit 1; fi; exec node floorplan/serve.mjs --engine codex"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
     }
   ]
 }
