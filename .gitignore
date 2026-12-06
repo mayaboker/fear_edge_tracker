@@ -8,3 +8,6 @@ models/*
 
 .venv-models/
 *.egg-info/
+
+# Generated replay diagnostics
+/output/

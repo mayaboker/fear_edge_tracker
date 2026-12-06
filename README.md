@@ -90,7 +90,9 @@ demo and tracker messages at INFO, including the library version and worker
 readiness after target selection. Set the `fear_edge_tracker` filter to
 WARNING for quieter output or DEBUG for recovery decisions. Applications embedding the library
 can configure their own Loguru handlers. The `--log` option controls the
-separate JSONL event file.
+separate JSONL event file. VS Code tasks that enable JSONL print the path to a new
+run directory under `output/`. The Radxa task writes under `output/` in the
+remote checkout.
 
 Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, replay and debug fit the camera pose before submitting each retained frame. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
 

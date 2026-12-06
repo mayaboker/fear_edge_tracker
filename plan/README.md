@@ -67,3 +67,7 @@
 - [0033 Floorplan setup](0033-floorplan-setup.md) — Install the plugin and document local map generation and launch. Implemented. Commit pending.
 
 - [0034 Operational logging](0034-operational-logging.md) — Host-controlled Loguru diagnostics. Implemented and verified. Commit Pending.
+
+- [0035 Tracking recovery guide](0035-tracking-recovery-guide.md) — Explain Car1 loss, YOLO search, and FEAR confirmation with screenshots. Implemented and verified. Commit Pending.
+
+- [0036 Project JSONL output](0036-project-jsonl-output.md) — Save VS Code task logs under project output. Implemented and verified. Commit Pending.
