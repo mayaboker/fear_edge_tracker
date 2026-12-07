@@ -15,6 +15,7 @@ from loguru import logger
 from fear_edge_tracker import Detection, Status, parameters
 from fear_edge_tracker.edge import TrackerCore
 from fear_edge_tracker.models import ModelFactory
+from fear_edge_tracker.replay_camera import ReplayCameraMotion
 
 LOGGING_CONFIG = {
     "handlers": [
@@ -227,7 +228,7 @@ def find_replay_seed(capture, directory, engine, class_id):
         detector.close()
 
 
-def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW):
+def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW, camera_motion=None):
     source = ReplayInput(capture, saved_seed, initial_frame)
     fps = source.source_fps
     pacer = ReplayPacer(source.input_fps)
@@ -255,7 +256,12 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, t
                 reseed = False
             if seed is not None:
                 pacer.reset()
-            result = tracker.submit(frame_id, frame_id/fps, image, seed=seed)
+            capture_time = frame_id / fps
+            camera_pose = None
+            if camera_motion is not None:
+                mask = seed.box if seed is not None else result.box if result is not None else None
+                camera_pose = camera_motion.prepare(frame_id, capture_time, image, mask, reseed=seed is not None)
+            result = tracker.submit(frame_id, capture_time, image, seed=seed, camera_pose=camera_pose)
             if stepping or seed is not None:
                 tracker.wait_idle()
             step = False
@@ -326,20 +332,19 @@ def main():
 
                 log = stack.enter_context(EdgeLog(options["log_path"]))
             startup = parameters.RKNN_SIM_STARTUP_SECONDS if engine == "rknn-sim" else parameters.STALL_SECONDS
+            camera_motion = None
+            if options["camera_compensation"]:
+                camera_motion = ReplayCameraMotion(log.emit if log is not None else None)
             tracker_options = dict(log=log, startup_seconds=startup,
                                    recovery_crop_scale=parameters.REPLAY_FRAME_STRIDE,
-                                   camera_compensation=options["camera_compensation"])
+                                   camera_compensation=False, prepared_camera_pose=camera_motion is not None)
             factory = ModelFactory(models, engine)
             if options["debug"]:
                 if __package__:
                     from . import video_debug
                 else:
                     import video_debug
-                camera_motion = None
-                if options["camera_compensation"]:
-                    camera_motion = video_debug.ReplayCameraMotion(log.emit if log is not None else None)
-                tracker = stack.enter_context(video_debug.DebugTracker(
-                    factory, prepared_camera_pose=camera_motion is not None, **tracker_options))
+                tracker = stack.enter_context(video_debug.DebugTracker(factory, **tracker_options))
                 if not tracker.wait_ready():
                     raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
                 video_debug.replay_debug(capture, tracker, class_id, saved_seed, log,
@@ -348,7 +353,8 @@ def main():
                 tracker = stack.enter_context(TrackerCore(factory, **tracker_options))
                 if not tracker.wait_ready():
                     raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
-                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame, title=title)
+                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame,
+                       title=title, camera_motion=camera_motion)
     finally:
         capture.release()
         cv2.destroyAllWindows()

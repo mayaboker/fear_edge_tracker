@@ -124,7 +124,7 @@ class CameraMotion:
 
 def __getattr__(name):
     if name == "ReplayCameraMotion":
-        from .debug.camera import ReplayCameraMotion
+        from .replay_camera import ReplayCameraMotion
 
         return ReplayCameraMotion
     raise AttributeError(name)

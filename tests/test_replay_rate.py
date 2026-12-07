@@ -43,7 +43,7 @@ class ReplayRateTests(unittest.TestCase):
                                  [(frame, frame / 30) for frame in range(0, 4 * stride, stride)])
                 self.assertEqual(tracker.wait_idle.call_count, 3)
                 self.assertEqual(capture.grab.call_count, 3 * (stride - 1))
-                self.assertTrue(all("camera_pose" not in call.kwargs for call in calls))
+                self.assertTrue(all(call.kwargs["camera_pose"] is None for call in calls))
 
     def test_detector_picks_best_detection_of_requested_class(self):
         image = object()
@@ -94,6 +94,29 @@ class ReplayRateTests(unittest.TestCase):
                 video_demo.find_replay_seed(capture, Path("models"), "onnx", 3)
         detector.close.assert_called_once()
 
+    def test_replay_submits_the_pose_prepared_for_each_frame(self):
+        frame = object()
+        capture = Mock()
+        capture.get.return_value = 30
+        capture.read.return_value = (True, frame)
+        camera = Mock()
+        poses = [("pose0", 0, 0.), ("pose1", 1, 1/30)]
+        camera.prepare.side_effect = poses
+        tracker = Mock(worker_stalled=False)
+        seed = dict(frame_id=0, class_id=3, box=[0, 0, 5, 5])
+        with (
+            patch.object(video_demo, "open_window"),
+            patch.object(video_demo, "show"),
+            patch.object(video_demo.cv2, "waitKey", side_effect=[-1, ord("q")]),
+        ):
+            video_demo.replay(capture, tracker, 3, seed, None, camera_motion=camera)
+        self.assertEqual([call.kwargs["camera_pose"] for call in tracker.submit.call_args_list], poses)
+        first, second = camera.prepare.call_args_list
+        self.assertEqual(first.args, (0, 0., frame, (0, 0, 5, 5)))
+        self.assertTrue(first.kwargs["reseed"])
+        self.assertEqual(second.args[:3], (1, 1/30, frame))
+        self.assertFalse(second.kwargs["reseed"])
+
     def test_camera_modes_in_application_entrypoint(self):
         for debug, compensation in ((False, True), (True, True), (False, False), (True, False)):
             with self.subTest(debug=debug, compensation=compensation):
@@ -108,7 +131,7 @@ class ReplayRateTests(unittest.TestCase):
                     patch.object(video_demo.cv2, "VideoCapture"),
                     patch.object(video_demo.cv2, "destroyAllWindows"),
                     patch.object(video_demo, "load_seed", return_value={"frame_id": 0}),
-                    patch.object(video_debug, "ReplayCameraMotion") as prepared,
+                    patch.object(video_demo, "ReplayCameraMotion") as prepared,
                     patch.object(video_demo, "TrackerCore") as production,
                     patch.object(video_debug, "DebugTracker") as debugger,
                     patch.object(video_demo, "replay"),
@@ -118,6 +141,6 @@ class ReplayRateTests(unittest.TestCase):
                 tracker = debugger if debug else production
                 other = production if debug else debugger
                 other.assert_not_called()
-                self.assertEqual(tracker.call_args.kwargs["camera_compensation"], compensation)
-                self.assertEqual(tracker.call_args.kwargs.get("prepared_camera_pose", False), debug and compensation)
-                self.assertEqual(prepared.call_count, int(debug and compensation))
+                self.assertFalse(tracker.call_args.kwargs["camera_compensation"])
+                self.assertEqual(tracker.call_args.kwargs["prepared_camera_pose"], compensation)
+                self.assertEqual(prepared.call_count, int(compensation))

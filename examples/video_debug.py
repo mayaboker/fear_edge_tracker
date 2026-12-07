@@ -5,7 +5,6 @@ import cv2
 from loguru import logger
 
 from fear_edge_tracker import Detection, Status
-from fear_edge_tracker.debug.camera import ReplayCameraMotion
 from fear_edge_tracker.debug.session import DebugTracker
 
 if __package__:

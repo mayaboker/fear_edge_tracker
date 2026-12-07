@@ -1,7 +1,7 @@
 """Print Radxa FEAR timings including synchronous camera stabilization."""
 from math import isfinite
 
-from fear_edge_tracker.debug.camera import ReplayCameraMotion
+from fear_edge_tracker.replay_camera import ReplayCameraMotion
 
 if __package__:
     from .benchmark_fear_radxa import main
