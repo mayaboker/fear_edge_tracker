@@ -228,6 +228,13 @@ class EdgeTracker:
             return result
 
     def _publish(self, frame):
+        """Build the result for a submitted frame from the latest estimate.
+
+        Predict at the frame's capture time and project the box into image
+        coordinates using its camera pose. Return no box until an estimate
+        exists. Mark tracking or coasting as lost if the measurement has
+        expired, and update the publication rate counters.
+        """
         box = sigma = age = None
         if self._estimate is not None:
             age = frame.time-self._estimate.time
