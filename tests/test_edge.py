@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from fear_edge_tracker import Detection, EdgeTracker, parameters
+from fear_edge_tracker import Detection, EdgeTracker, Status, parameters
 from fear_edge_tracker.camera import ReplayCameraMotion
 
 SEED = Detection((12, 12, 8, 8), 3)
@@ -88,7 +88,7 @@ class EdgeTests(unittest.TestCase):
         self.assertTrue(self.edge.wait_idle(2), self.edge.last_error)
 
     def start_seed(self):
-        self.assertEqual(self.submit(0, seed=SEED).status, "acquiring")
+        self.assertIs(self.submit(0, seed=SEED).status, Status.ACQUIRING)
         self.idle()
 
     def test_output_fps_uses_wall_clock_and_recent_results(self):
@@ -147,19 +147,19 @@ class EdgeTests(unittest.TestCase):
         self.start_seed()
         self.submit(1, 3)
         self.idle()
-        self.assertEqual(self.submit(2).status, "lost")
+        self.assertIs(self.submit(2).status, Status.LOST)
         self.idle()
         self.assertEqual(self.edge.last_decision["decision"], "detector_correction")
-        self.assertEqual(self.submit(3).status, "lost")
+        self.assertIs(self.submit(3).status, Status.LOST)
         self.idle()
         self.assertEqual(self.edge.last_decision["decision"], "confirmation_pending")
-        self.assertEqual(self.submit(4, 3).status, "lost")
+        self.assertIs(self.submit(4, 3).status, Status.LOST)
         self.idle()
         self.assertEqual(self.edge.last_decision["decision"], "low_score_or_invalid")
         for frame in (5, 6, 7):
-            self.assertEqual(self.submit(frame).status, "lost")
+            self.assertIs(self.submit(frame).status, Status.LOST)
             self.idle()
-        self.assertEqual(self.submit(8).status, "tracking")
+        self.assertIs(self.submit(8).status, Status.TRACKING)
 
     def wait_started(self):
         deadline = time.monotonic() + 2
@@ -171,16 +171,16 @@ class EdgeTests(unittest.TestCase):
         self.start_seed()
         self.submit(1, 1)
         self.wait_started()
-        self.assertEqual(self.submit(2, capture=.40).status, "tracking")
-        self.assertEqual(self.submit(3, capture=.40001).status, "lost")
+        self.assertIs(self.submit(2, capture=.40).status, Status.TRACKING)
+        self.assertIs(self.submit(3, capture=.40001).status, Status.LOST)
 
     def test_debug_reports_exact_loss_and_detector_handoff(self):
         self.start_seed()
         frame = self.submit(1, 3, debug=True)
         self.idle()
         snapshot = self.edge.debug_snapshot(frame, 2/30)
-        self.assertEqual(frame.status, "tracking")
-        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertIs(frame.status, Status.TRACKING)
+        self.assertIs(snapshot["result"].status, Status.LOST)
         self.assertEqual(snapshot["loss"]["reason"], "low_confidence")
         self.assertLess(snapshot["decision"]["score"], snapshot["decision"]["score_threshold"])
         self.assertEqual(snapshot["next_operation"], "detect")
@@ -191,7 +191,7 @@ class EdgeTests(unittest.TestCase):
         recovered = self.edge.debug_snapshot(next_frame, 3/30)
         outcome = recovered["decision"]
         self.assertTrue(outcome["reset"])
-        self.assertEqual(recovered["result"].status, "lost")
+        self.assertIs(recovered["result"].status, Status.LOST)
         np.testing.assert_allclose(recovered["result"].box, outcome["box"])
         self.assertEqual(outcome["decision"], "detector_correction")
         self.assertEqual(outcome["search_crops"][0]["box"], snapshot["previews"][0])
@@ -202,14 +202,14 @@ class EdgeTests(unittest.TestCase):
         frame = self.submit(1, 2, debug=True)
         self.idle()
         snapshot = self.edge.debug_snapshot(frame, 2/30)
-        self.assertEqual(snapshot["result"].status, "tracking")
+        self.assertIs(snapshot["result"].status, Status.TRACKING)
         self.assertEqual(snapshot["decision"]["decision"], "accepted")
         self.assertEqual(snapshot["decision"]["prediction_iou"], 0.)
         self.assertGreater(snapshot["decision"]["motion_distance"], parameters.MOTION_GATE)
         frame = self.submit(2, 3, debug=True)
         self.idle()
         snapshot = self.edge.debug_snapshot(frame, 3/30)
-        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertIs(snapshot["result"].status, Status.LOST)
         self.assertEqual(snapshot["decision"]["reason"], "low_confidence")
         self.assertEqual(snapshot["next_operation"], "detect")
 
@@ -218,9 +218,9 @@ class EdgeTests(unittest.TestCase):
         self.idle()
         self.submit(1, 11, size=320)
         self.idle()
-        self.assertEqual(self.submit(2, 11, size=320).status, "coasting")
+        self.assertIs(self.submit(2, 11, size=320).status, Status.COASTING)
         self.idle()
-        self.assertEqual(self.submit(3, 6, size=320).status, "lost")
+        self.assertIs(self.submit(3, 6, size=320).status, Status.LOST)
         self.idle()
         decision = self.edge.last_decision
         self.assertEqual([crop["mode"] for crop in decision["search_crops"]], ["primary", "expanded"])
@@ -237,7 +237,7 @@ class EdgeTests(unittest.TestCase):
         self.idle()
         snapshot = self.edge.debug_snapshot(first, 2/30)
         self.assertNotIn("recovery_hint_qualified", snapshot["decision"])
-        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertIs(snapshot["result"].status, Status.LOST)
         self.assertEqual(snapshot["next_operation"], "detect")
         self.submit(2, 9, size=256)
         self.idle()
@@ -247,7 +247,7 @@ class EdgeTests(unittest.TestCase):
         snapshot = self.edge.debug_snapshot(second, 4/30)
         self.assertTrue(snapshot["decision"]["recovery_hint_qualified"])
         self.assertEqual(snapshot["result"].measurement_frame, 0)
-        self.assertEqual(snapshot["result"].status, "lost")
+        self.assertIs(snapshot["result"].status, Status.LOST)
         self.submit(4, 10, size=256)
         self.idle()
         detail = self.edge.last_decision
@@ -329,15 +329,15 @@ class EdgeTests(unittest.TestCase):
         self.submit(1, 1)
         self.wait_started()
         self.now = 9.999
-        self.assertEqual(self.submit(2).status, "tracking")
+        self.assertIs(self.submit(2).status, Status.TRACKING)
         self.now = 10.
-        self.assertEqual(self.submit(3).status, "stalled")
+        self.assertIs(self.submit(3).status, Status.STALLED)
         self.edge.restart_worker()
         self.assertTrue(self.edge.wait_ready(5), self.edge.last_error)
         self.assertIsNone(self.submit(4).box)
         self.submit(5, seed=SEED)
         self.idle()
-        self.assertEqual(self.submit(6).status, "tracking")
+        self.assertIs(self.submit(6).status, Status.TRACKING)
 
     def test_reset_invalidates_active_result_and_protects_new_seed(self):
         self.start_seed()

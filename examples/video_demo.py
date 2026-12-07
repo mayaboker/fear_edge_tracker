@@ -12,7 +12,7 @@ import click
 import cv2
 from loguru import logger
 
-from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, parameters
+from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, Status, parameters
 from fear_edge_tracker.camera import ReplayCameraMotion
 from fear_edge_tracker.models import ModelFactory, Models
 
@@ -213,7 +213,7 @@ def show_debug(image, snapshot, paused, processing, fps, *, trajectory=(), input
         draw_box(display, visible_fear_box(detail), FEAR_COLOR)
     if engine == "detect":
         draw_detections(display, detail)
-    previewing = paused and not processing and result.status == "lost"
+    previewing = paused and not processing and result.status == Status.LOST
     if previewing:
         if snapshot["next_operation"] == "detect":
             for crop in snapshot["preview_crops"]:
@@ -228,7 +228,7 @@ def show_debug(image, snapshot, paused, processing, fps, *, trajectory=(), input
     label(display, status_line(result.frame_id, fps, status, reason, score, output_fps=result.output_fps,
                                kalman_fps=result.kalman_fps, input_fps=input_fps), (14, 22))
     legend = [("FEAR", FEAR_COLOR), ("Estimate", ESTIMATE_COLOR)]
-    if result.status == "lost" or engine == "detect":
+    if result.status == Status.LOST or engine == "detect":
         legend.extend((("YOLO crop", YOLO_COLOR), ("Rejected", REJECTED_COLOR), ("Handoff", HANDOFF_COLOR), ("Motion lead", MOTION_COLOR)))
     for index, (name, color) in enumerate(legend):
         label(display, name, (14+94*index, 44), color)
@@ -293,9 +293,9 @@ def replay_debug(capture, tracker, class_id, saved_seed, log, *, title=WINDOW, c
             trajectory.append(snapshot["result"].box)
             report_debug(snapshot)
             status = snapshot["result"].status
-            if status == "tracking":
+            if status == Status.TRACKING:
                 armed = True
-            elif status == "lost" and armed:
+            elif status == Status.LOST and armed:
                 paused, armed = True, False
                 if log:
                     log.emit("debug_paused", frame_id=result.frame_id, reason="tracking_lost")

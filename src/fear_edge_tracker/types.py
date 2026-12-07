@@ -1,11 +1,24 @@
 """Public immutable frame contracts."""
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from enum import StrEnum
+from typing import Protocol
 
 import numpy as np
 from .motion import Box
 
-Status = Literal["acquiring", "tracking", "coasting", "lost", "stalled"]
+class Status(StrEnum):
+    """State reported for the current target selection."""
+
+    # Waiting for the selected target's FEAR template to initialize.
+    ACQUIRING = "acquiring"
+    # Following the target with a fresh accepted measurement.
+    TRACKING = "tracking"
+    # Predicting after a rejection while below the loss threshold.
+    COASTING = "coasting"
+    # Searching for or confirming the target before resuming tracking.
+    LOST = "lost"
+    # The inference worker stalled or failed and needs replacement.
+    STALLED = "stalled"
 
 
 @dataclass(frozen=True)

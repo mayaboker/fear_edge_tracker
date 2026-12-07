@@ -13,7 +13,7 @@ from loguru import logger
 from . import parameters as params
 from .motion import Estimate, clip, iou, map_box, observation
 from .pipeline import Frame, InferenceInbox
-from .types import Detection, InferenceBackend, TrackingResult
+from .types import Detection, InferenceBackend, Status, TrackingResult
 from .worker import Job, recovery_regions, run_worker
 
 try:
@@ -80,7 +80,7 @@ class EdgeTracker:
         if self._log is not None:
             self._log.emit(event, **fields)
 
-    def _set_status(self, status):
+    def _set_status(self, status: Status):
         if self._status != status:
             self._emit("tracking_transition", target_id=self._target, old_status=self._status, status=status)
             self._status = status
@@ -98,7 +98,7 @@ class EdgeTracker:
         self._detector_turn = True
         self._last_decision = self._last_tracker_decision = None
         self._debug_frame = self._debug_loss = None
-        self._status = "acquiring"
+        self._status = Status.ACQUIRING
         if self._camera is not None:
             self._camera.reset()
 
@@ -153,9 +153,17 @@ class EdgeTracker:
             raise ValueError("Seed box must overlap the frame")
         return Detection(tuple(map(float, box)), seed.class_id, seed.score)
 
+    """
+    Library loop entry point for publishing frames and receiving tracking results. The tracker maintains a single selection at a time, which is reset when the selection is lost or when a new seed is submitted. The tracker can be configured to use a background camera motion compensation thread or to accept prepared camera poses with each frame submission.
+    """
     def submit(self, frame_id: int, capture_time: float, frame: np.ndarray, *,
                seed: Detection | None = None, debug: bool = False, camera_pose=None) -> TrackingResult:
-        """Publish one estimate. Prepared poses are (matrix, source frame ID, capture time)."""
+        """Publish one estimate. Prepared poses are (matrix, source frame ID, capture time).
+
+        library’s per-frame entry point. Its job is to accept a frame,
+        return a TrackingResult from the latest committed estimate,
+        and offer the frame for background inference. It returns without waiting for FEAR or YOLO.
+        """
         if type(frame_id) is not int or not isfinite(capture_time):
             raise ValueError("Expected integer frame ID and finite capture time")
         if self._prepared_camera_pose != (camera_pose is not None):
@@ -197,12 +205,12 @@ class EdgeTracker:
                 pose, pose_frame, pose_time = np.eye(3), None, None
             packet = Frame(frame_id, float(capture_time), image, seed, self._target,
                            self._class_id, pose, pose_frame, pose_time)
-            was_lost = self._status == "lost"
+            was_lost = self._status == Status.LOST
             result = self._publish(packet)
             if debug:
                 self._debug_frame = packet
                 self._debug_loss = None
-                if not was_lost and self._status == "lost":
+                if not was_lost and self._status == Status.LOST:
                     self._debug_loss = dict(reason="measurement_timeout", age=result.measurement_age,
                                             freshness_threshold=self._freshness)
                     self._emit("debug_loss", frame_id=frame_id, target_id=packet.target, **self._debug_loss)
@@ -224,9 +232,9 @@ class EdgeTracker:
         if self._estimate is not None:
             age = frame.time-self._estimate.time
             box, sigma, _ = self._estimate.predict(frame.time).geometry(frame.pose)
-            if age > self._freshness and self._status in ("tracking", "coasting"):
+            if age > self._freshness and self._status in (Status.TRACKING, Status.COASTING):
                 self._lost("measurement expired")
-        status = "stalled" if self._stalled else self._status
+        status = Status.STALLED if self._stalled else self._status
         now = self._clock()
         output_fps = _sample_fps(self._publication_times, now)
         kalman_fps = _sample_fps(self._kalman_publication_times, now) if box is not None else None
@@ -234,13 +242,13 @@ class EdgeTracker:
                               output_fps=output_fps, kalman_fps=kalman_fps)
 
     def _lost(self, reason):
-        if self._status != "lost":
+        if self._status != Status.LOST:
             logger.warning("Tracking lost for target {} at frame {}: {}", self._target, self._latest_id, reason)
         self._accepted_fear.clear()
         self._confirmations = 0
         self._detector_turn = True
         self._template = self._trusted
-        self._set_status("lost")
+        self._set_status(Status.LOST)
 
     def _watchdog(self):
         deadline = params.STALL_SECONDS if self._ready else self._startup_seconds
@@ -263,14 +271,14 @@ class EdgeTracker:
             if frame is None or (frame.target, frame.id) != key or (self._target, self._latest_id) != key:
                 return None
             estimate = self._estimate
-            status = "stalled" if self._stalled else self._status
+            status = Status.STALLED if self._stalled else self._status
             view = replace(result, status=status)
             next_operation, previews, preview_crops = None, [], []
             if estimate is not None:
                 box, sigma, _ = estimate.predict(frame.time).geometry(frame.pose)
                 view = replace(view, box=box, position_std=sigma, measurement_frame=self._measurement,
                                measurement_age=frame.time-estimate.time)
-                if status != "stalled":
+                if status != Status.STALLED:
                     pose, pose_frame, pose_time = (
                         self._camera.pose() if self._camera else (frame.pose, frame.pose_frame, frame.pose_time)
                     )
@@ -291,7 +299,7 @@ class EdgeTracker:
                         class_id=frame.class_id)
 
     def _next_mode(self):
-        return "detect" if self._status == "lost" and self._detector_turn else "track"
+        return "detect" if self._status == Status.LOST and self._detector_turn else "track"
 
     def _fresh_hint(self, capture_time, pose):
         if self._weak_hint is not None and capture_time-self._weak_hint[0] <= params.RECOVERY_WEAK_HINT_SECONDS:
@@ -368,7 +376,7 @@ class EdgeTracker:
         if self._stalled or frame.target != self._target:
             return "discarded"
         if job.mode != "seed" and age > self._history:
-            if self._status == "lost" and job.mode == "track":
+            if self._status == Status.LOST and job.mode == "track":
                 self._lost("expired recovery result")
             return "expired"
         if "error" in response:
@@ -403,7 +411,7 @@ class EdgeTracker:
         self._measurement = job.frame.id
         self._reference = box
         self._template = self._trusted = job.id
-        self._set_status("tracking")
+        self._set_status(Status.TRACKING)
         logger.info("Tracking acquired for target {} at frame {}", self._target, job.frame.id)
         if age > self._freshness:
             self._lost("seed measurement expired")
@@ -431,7 +439,7 @@ class EdgeTracker:
         return True
 
     def _commit_track(self, job, response, box, stabilized, age):
-        lost = self._status == "lost"
+        lost = self._status == Status.LOST
         response.update(score_threshold=self._score, appearance_threshold=self._appearance,
                         freshness_threshold=self._freshness, age=age)
         self._remember_weak_hint(job, response, stabilized)
@@ -466,7 +474,7 @@ class EdgeTracker:
             if lost or early_yolo or self._rejections >= params.MAX_REJECTIONS:
                 self._lost(reason)
             else:
-                self._set_status("coasting")
+                self._set_status(Status.COASTING)
             return "confirmation_rejected" if score_ok else "low_score_or_invalid"
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
@@ -485,7 +493,7 @@ class EdgeTracker:
         else:
             self._accepted_fear.clear()
         self._trusted, self._reference = job.id, box
-        self._set_status("tracking")
+        self._set_status(Status.TRACKING)
         if lost:
             logger.info("Tracking recovered for target {} at frame {}", self._target, job.frame.id)
         return "accepted"
@@ -546,7 +554,7 @@ class EdgeTracker:
                 if decision in ("expired", "discarded", "no_match", "confirmation_rejected", "low_score_or_invalid"):
                     logger.debug("Inference job {} at frame {} ({}): {}", job.id, job.frame.id,
                                  job.mode, value.get("reason", decision))
-                if (status_before != "lost" and self._status == "lost"
+                if (status_before != Status.LOST and self._status == Status.LOST
                         and self._debug_frame is job.frame):
                     self._debug_loss = dict(reason=value.get("reason", decision))
                 self._emit("inference_finished", job_id=job.id, frame_id=job.frame.id, duration_ms=elapsed_ms)

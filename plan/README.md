@@ -79,3 +79,5 @@
 - [0039 Replay pipeline diagram](0039-replay-pipeline-diagram.md) — Show stabilization, FEAR, and YOLO in the architecture guide. Implemented and verified. Commit Pending.
 
 - [0040 FEAR INT8 conversion](0040-fear-int8.md) — Export and validate the FEAR INT8 pair. Implemented and verified. Commit Pending.
+
+- [0041 Tracker status enum](0041-tracker-status-enum.md) — Publish and use documented tracker status members. Implemented and verified. Commit Pending.

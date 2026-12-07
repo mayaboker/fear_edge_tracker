@@ -134,6 +134,19 @@ uv pip install --python .venv-models/bin/python --no-deps --reinstall opencv-pyt
 
 `convert-rknn` exports the FEAR template, FEAR search, and VisDrone models to `models/rknn` and compares simulator tensors with ONNX Runtime. The build uses FP16 with integer quantization disabled. The exported files are for the board backend selected by `--engine rknn`.
 
+To build an experimental W8A8 FEAR pair, first run CPU ONNX Replay Car1 with
+JSONL enabled. Pass the resulting log and its matching video to Toolkit2:
+
+```sh
+.venv-models/bin/python scripts/prepare_models.py convert-fear-int8 \
+  --video data/car1.mp4 --log output/fear-edge-car1-replay.RUN_ID/car1.jsonl
+```
+
+Use the actual run directory in place of `RUN_ID`. The command exports the
+FEAR pair, compiler logs, and `comparison.json` under `models/rknn-int8/`.
+It compares the pair against FP16 in the local simulator. Simulator timings
+measure the workstation. The board backend still uses `models/rknn/`.
+
 ### Radxa hardware replay
 
 From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. Press **Space** in the forwarded window to confirm the YOLO selection. Each run prints its remote log path.
@@ -141,6 +154,10 @@ From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay C
 ### Python API
 
 Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, position uncertainty, and measured `output_fps` and `kalman_fps` once enough results have been published. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
+
+`TrackingResult.status` is a public `Status` enum. Compare it with
+`Status.TRACKING`, `Status.COASTING`, or another member. The enum uses
+lowercase values such as `tracking` for display and JSONL.
 
 ## Configuration
 
