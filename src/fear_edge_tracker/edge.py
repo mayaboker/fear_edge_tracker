@@ -399,10 +399,10 @@ class EdgeTracker:
             self._commit_seed(job, box, stabilized, age)
             return "seeded"
         if job.mode == "detect":
-            self._detector_turn = False
             self._confirmations = 0
             if box is None:
                 return "no_match"
+            self._detector_turn = False
             self._weak_observation = self._weak_hint = None
             self._last_fear_box = None
             self._estimate = (Estimate.seed(frame.time, stabilized) if response["reset"]

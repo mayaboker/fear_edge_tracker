@@ -1,6 +1,6 @@
 # From tracking loss to recovery
 
-When FEAR loses the target, the tracker keeps publishing Kalman predictions while the inference worker alternates between searching with YOLO and checking the target with FEAR. The status returns to `tracking` after two successive accepted FEAR confirmations.
+When FEAR loses the target, the tracker keeps publishing Kalman predictions while the inference worker searches with YOLO until it accepts a candidate. The status returns to `tracking` after two successive accepted FEAR confirmations.
 
 ```mermaid
 flowchart TD
@@ -9,7 +9,7 @@ flowchart TD
     C -->|Yes| D["Correct Kalman or reset it and install a new search template"]
     C -->|No| E["Keep the existing estimate and template"]
     D --> F["FEAR checks the next eligible inference frame"]
-    E --> F
+    E --> B
     F --> G{"Fresh result passes confidence, appearance and overlap?"}
     G -->|No| B
     G -->|Yes| H{"Two successive confirmations?"}
@@ -22,13 +22,13 @@ flowchart TD
 - **Loss.** A low FEAR score, a jump with an appearance drop, repeated rejected measurements, or an expired measurement can enter `lost`. The next eligible inference frame gets a detector turn. Normal replay can replace pending frames, so inference frame IDs can skip.
 - **Search order.** A fresh low-score FEAR box gives YOLO a provisional location to try first. The primary crop comes from the Kalman prediction, velocity, and uncertainty. A suitably clipped candidate can trigger an expanded retry. A fresh hint from consistent weak FEAR observations can supply a fallback. Jump recovery instead starts at the last accepted FEAR location and requires appearance verification.
 - **Candidate selection.** The worker maps detections back to full-frame coordinates, checks class, clipping and size, and compares appearance to the trusted FEAR template. Motion can break a close appearance tie in eligible crops. An appearance-verified handoff re-anchors Kalman with zero velocity and installs a new search template. In an eligible crop with no appearance-verified candidate, one sufficiently confident, motion-consistent detection can correct Kalman while retaining the existing template.
-- **Confirmation.** YOLO hands the next turn to FEAR whether it finds a candidate or returns `no_match`. FEAR must produce a valid box with enough confidence, sufficient appearance similarity, and sufficient overlap with the prediction. Its measurement must still be fresh. The first accepted confirmation corrects Kalman while status stays `lost`. The second restores `tracking`.
+- **Confirmation.** YOLO hands the next turn to FEAR after an accepted candidate. On `no_match`, the next eligible inference frame runs YOLO again. FEAR must produce a valid box with enough confidence, sufficient appearance similarity, and sufficient overlap with the prediction. Its measurement must still be fresh. The first accepted confirmation corrects Kalman while status stays `lost`. The second restores `tracking`.
 
 [Crop and candidate selection](../src/fear_edge_tracker/worker.py) · [Job planning and confirmation](../src/fear_edge_tracker/edge.py) · [Thresholds and defaults](../src/fear_edge_tracker/parameters.py)
 
-## Car1 frame sequence
+## Historical Car1 frame sequence
 
-These images use the Debug Car1 annotation seed, CPU ONNX, camera compensation, and the existing debug overlay. The numbers are source frame IDs. This episode illustrates recovery by FEAR after YOLO returned no match. It did not take the expanded-retry branch in this run.
+These images use the Debug Car1 annotation seed, CPU ONNX, camera compensation, and the existing debug overlay. The numbers are source frame IDs. This recording predates the YOLO retry rule. Under the current rule, frame 511’s `no_match` is followed by another YOLO search.
 
 ### Frame 510 · FEAR loses the target
 
@@ -54,7 +54,7 @@ The second consecutive accepted confirmation changes the status to `tracking`.
 
 ![Frame 513 with tracking restored](images/tracking-recovery/car1-513.jpg)
 
-## Follow the same sequence in VS Code
+## Inspect recovery in VS Code
 
 Run **FEAR Edge Tracker: Debug Car1**, then press **Space** to run or **N** to advance one retained frame while paused. The task prints the JSONL path in its terminal. Find the `measurement_decision` records for the relevant frame IDs and compare the decision with `search_crops` and `candidates`. A selected YOLO handoff appears as `detector_correction` and uses the handoff color in the overlay. A publish-time loss can also be recorded as `debug_loss`.
 

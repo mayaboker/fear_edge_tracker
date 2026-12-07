@@ -39,7 +39,7 @@ class FakeModels:
             return []
         if image[0, 0, 0] == 10:
             self._hint_attempts = getattr(self, "_hint_attempts", 0) + 1
-            if self._hint_attempts <= 2:
+            if self._hint_attempts == 1:
                 return []
         if image[0, 0, 0] == 6:
             cutoff = 20 * (parameters.RECOVERY_MIN_CROP_SCALE + parameters.RECOVERY_RETRY_CROP_SCALE) / 2 + 5
@@ -233,25 +233,22 @@ class EdgeTests(unittest.TestCase):
     def test_two_weak_fear_boxes_guide_yolo_without_correcting_kalman(self):
         self.submit(0, seed=SEED, size=256)
         self.idle()
-        first = self.submit(1, 7, debug=True, size=256)
-        self.idle()
-        snapshot = self.edge.debug_snapshot(first, 2/30)
-        self.assertNotIn("recovery_hint_qualified", snapshot["decision"])
-        self.assertIs(snapshot["result"].status, Status.LOST)
-        self.assertEqual(snapshot["next_operation"], "detect")
-        self.submit(2, 9, size=256)
-        self.idle()
-        self.assertEqual(self.edge.last_decision["decision"], "no_match")
-        second = self.submit(3, 8, debug=True, size=256)
-        self.idle()
-        snapshot = self.edge.debug_snapshot(second, 4/30)
+        with patch.object(parameters, "LOW_FEAR_SCORE_TRIGGERS_YOLO", False):
+            first = self.submit(1, 7, debug=True, size=256)
+            self.idle()
+            snapshot = self.edge.debug_snapshot(first, 2/30)
+            self.assertNotIn("recovery_hint_qualified", snapshot["decision"])
+            self.assertIs(snapshot["result"].status, Status.COASTING)
+            second = self.submit(2, 8, debug=True, size=256)
+            self.idle()
+        snapshot = self.edge.debug_snapshot(second, 3/30)
         self.assertTrue(snapshot["decision"]["recovery_hint_qualified"])
         self.assertEqual(snapshot["result"].measurement_frame, 0)
         self.assertIs(snapshot["result"].status, Status.LOST)
-        self.submit(4, 10, size=256)
+        self.submit(3, 10, size=256)
         self.idle()
         detail = self.edge.last_decision
-        self.assertEqual([crop["mode"] for crop in detail["search_crops"]], ["fear_low_score", "primary", "weak_fear_hint"])
+        self.assertEqual([crop["mode"] for crop in detail["search_crops"]], ["primary", "weak_fear_hint"])
         self.assertEqual(detail["decision"], "detector_correction")
 
     def test_low_score_search_uses_fear_box_and_observed_velocity(self):
@@ -303,14 +300,20 @@ class EdgeTests(unittest.TestCase):
         self.submit(4, 9)
         self.idle()
         self.assertEqual(self.edge.last_decision["decision"], "no_match")
-        self.submit(5, 3)
+        self.submit(5, 9)
         self.idle()
+        self.assertEqual(self.edge.last_decision["engine"], "detect")
+        self.assertEqual(self.edge.last_decision["decision"], "no_match")
         self.submit(6)
         self.idle()
         detail = self.edge.last_decision
         self.assertEqual(detail["search_crops"][0]["mode"], "tracker_jump")
         self.assertEqual(detail["search_crops"][0]["motion"][0], (16., 16.))
         self.assertEqual(detail["decision"], "detector_correction")
+        self.submit(7)
+        self.idle()
+        self.assertEqual(self.edge.last_decision["engine"], "track")
+        self.assertEqual(self.edge.last_decision["decision"], "confirmation_pending")
 
     def test_debug_freshness_loss_defers_detector(self):
         self.start_seed()

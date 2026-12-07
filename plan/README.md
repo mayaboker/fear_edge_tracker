@@ -85,3 +85,9 @@
 - [0042 Separate inference engines](0042-separate-inference-engines.md) — Isolate runtime ownership and measure FEAR stages. Implemented. Commit Pending.
 
 - [0043 Headless FEAR performance benchmark](0043-fear-performance-benchmark.md) — Record comparable FEAR stage timing across engines and hardware. Implemented. Commit Pending.
+
+- [0044 RK3588 FEAR optimization trials](0044-rk3588-fear-optimization.md) — Measure ten board-side performance and IoU variants. Complete. Commit Pending.
+
+- [0045 Radxa application timing](0045-radxa-application-timing.md) — Correlate FEAR search, template refresh, and whole-job latency. Complete. Commit Pending.
+
+- [0046 Retry YOLO before FEAR](0046-yolo-retry-before-fear.md) — Stay in detector recovery until YOLO supplies an accepted box. Complete. Commit Pending.

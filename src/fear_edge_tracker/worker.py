@@ -183,9 +183,12 @@ def run_worker(connection, factory, appearance, gap):
                     result = dict(box=box, score=float(score))
                     timing = getattr(backend, "last_track_timing", None)
                     if timing is not None:
-                        result["fear_timing"] = timing
+                        result["fear_timing"] = dict(timing, template_refresh_ns=None)
                     if box is not None and len(box) == 4 and np.all(np.isfinite(box)) and min(box[2:]) > 0:
+                        template_started = time.perf_counter_ns() if timing is not None else None
                         features = backend.template(frame.image, box)
+                        if template_started is not None:
+                            result["fear_timing"]["template_refresh_ns"] = time.perf_counter_ns() - template_started
                         result["appearance"] = similarity(features, templates[job.trusted_id])
                         templates[job.id] = features
                 connection.send(("result", result))

@@ -9,7 +9,7 @@ Track a selected object in a video stream with one prediction per submitted fram
 ## Features
 
 - Return immutable per-frame results using capture-time Kalman prediction.
-- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. Two fresh FEAR confirmations with sufficient overlap are required to resume tracking. The minimum YOLO crop is four times the reference box dimensions, subject to the frame cap and clipping. A substantially undersized candidate touching a crop edge can trigger a retry with a five-times minimum. Two consistent, low-confidence FEAR boxes can guide a wider fallback crop after YOLO misses. They provide search evidence while the Kalman estimate continues from its last accepted measurement.
+- Recover with bounded VisDrone search. An appearance-verified handoff re-anchors the Kalman estimate to the detection and resets its velocity. YOLO keeps searching until it accepts a candidate. Two fresh FEAR confirmations with sufficient overlap are then required to resume tracking. The minimum YOLO crop is four times the reference box dimensions, subject to the frame cap and clipping. A substantially undersized candidate touching a crop edge can trigger a retry with a five-times minimum. Two consistent, low-confidence FEAR boxes can guide a wider YOLO fallback crop during recovery. They provide search evidence while the Kalman estimate continues from its last accepted measurement.
 - Replay recorded video with stepped inference, overlays, JSON Lines logs, and optional camera compensation.
 - Stage and checksum the existing VisDrone ONNX graph and PyTorch checkpoint.
 - Export FEAR-XS template and search graphs and compare the ONNX outputs with PyTorch.
@@ -105,8 +105,12 @@ contains the engine name and integer durations in nanoseconds
 (`preprocess_ns`, `inference_ns`, `runtime_call_ns`, `postprocess_ns`, and
 `track_total_ns`).
 Inference includes runtime input binding and finite-output validation.
-These timings cover the search graph. Template generation and worker
-scheduling are outside the timing window.
+`track_total_ns` covers the search from crop to decoded box.
+`template_refresh_ns` measures the subsequent template crop and inference
+and is JSON null when the worker skips the refresh. Join the
+`measurement_decision` and `inference_finished` records on `run_id` and
+`job_id` to compare both stages with whole-job `duration_ms`. That interval
+also includes work between the stages and return of the worker result.
 
 ### Headless FEAR benchmark
 
