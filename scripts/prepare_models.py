@@ -256,6 +256,9 @@ def main():
     export = commands.add_parser("export-onnx")
     export.add_argument("--reexport-visdrone", action="store_true")
     convert = commands.add_parser("convert-rknn")
+    int8 = commands.add_parser("convert-fear-int8")
+    int8.add_argument("--video", type=Path, required=True)
+    int8.add_argument("--log", type=Path, required=True)
     verify = commands.add_parser("verify")
     verify.add_argument("--onnx-only", action="store_true")
     convert.set_defaults(onnx_only=False)
@@ -265,7 +268,12 @@ def main():
                 "convert-rknn": convert_or_verify, "verify": convert_or_verify}
     args = parser.parse_args()
     try:
-        handlers[args.command](args)
+        if args.command == "convert-fear-int8":
+            from fear_int8 import convert_fear_int8
+
+            convert_fear_int8(args, MODELS, digest)
+        else:
+            handlers[args.command](args)
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{args.command}: {error}\n")
 
