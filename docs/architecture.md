@@ -2,6 +2,8 @@
 
 FEAR Edge Tracker is a Python library for tracking one selected object in video. It returns a Kalman prediction for every submitted frame. FEAR-XS supplies visual measurements while tracking, and VisDrone YOLO searches for the target after loss. The library uses CPU ONNX Runtime for workstation use and supports RKNN Toolkit Lite2 for RK3588 deployment.
 
+[Main component diagram with code links](main-components.md)
+
 ## Image capture to bounding box
 
 ```mermaid

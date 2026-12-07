@@ -2,10 +2,12 @@
 from dataclasses import dataclass
 from enum import StrEnum
 import time
+from typing import Any
 import numpy as np
 from . import parameters as params
-from .motion import map_box, recovery_geometry
+from .motion import Box, map_box, recovery_geometry
 from .telemetry.records import candidate_record
+from .types import InferenceBackend
 
 
 class JobMode(StrEnum):
@@ -28,6 +30,37 @@ class Job:
     jump_recovery: bool = False
     recovery_crop_scale: int = 1
     detailed: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryTrace:
+    search_crop: Box | None
+    search_crops: list[dict[str, Any]]
+    candidates: list[dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryResult:
+    """YOLO recovery outcome before conversion to the worker protocol."""
+
+    box: Box | None
+    appearance: float | None = None
+    template: bool | None = None
+    reset: bool | None = None
+    trace: RecoveryTrace | None = None
+
+    def to_record(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"box": self.box}
+        if self.appearance is not None:
+            record["appearance"] = self.appearance
+        if self.template is not None:
+            record["template"] = self.template
+        if self.reset is not None:
+            record["reset"] = self.reset
+        if self.trace is not None:
+            record.update(search_crop=self.trace.search_crop, search_crops=self.trace.search_crops,
+                          candidates=self.trace.candidates)
+        return record
 
 
 def similarity(a, b):
@@ -89,7 +122,39 @@ def expand_toward_edges(region, primary, edges, width, height):
     return dict(region, box=(*starts, w, h), clipped_edges=edges)
 
 
-def detect(backend, job, templates, appearance, gap):
+def detect(
+    backend: InferenceBackend,
+    job: Job,
+    templates: dict[int, np.ndarray],
+    appearance: float,
+    gap: float,
+) -> RecoveryResult:
+    """Search for the lost target and return the first accepted YOLO handoff.
+
+    Parameters
+    ----------
+    backend
+        Worker-local inference backend. YOLO proposes boxes and FEAR encodes
+        the appearance of eligible candidates.
+    job
+        Recovery job containing the image, class, camera pose, Kalman
+        prediction, last trusted box and template ID, and any search hints.
+    templates
+        Worker cache of FEAR features keyed by job ID. An appearance-verified
+        handoff stores the selected candidate's features under this job's ID.
+    appearance
+        Minimum cosine similarity to the trusted template for verification.
+    gap
+        Minimum lead in cosine similarity over the next verified candidate
+        for an unambiguous selection.
+
+    Returns
+    -------
+    A recovery result with the selected box in full-image pixels, or a None
+    box if no crop yields a match. A handoff can request a Kalman reset and
+    a new template. Detailed jobs also return attempted crops and candidate
+    diagnostics.
+    """
     frame = job.frame
     regions = recovery_regions(job, include_retry=True)
     diagnostics = [] if job.detailed else None
@@ -98,6 +163,7 @@ def detect(backend, job, templates, appearance, gap):
     clipped = None
     for region in regions:
         crop, fallback, mode = region["box"], region["fallback"], region["mode"]
+        # Expand only when a candidate touches an edge in an eligible crop.
         if mode == "expanded":
             if clipped is None:
                 continue
@@ -112,6 +178,7 @@ def detect(backend, job, templates, appearance, gap):
         x, y, w, h = crop
         eligible = []
         for detection in backend.detect(frame.image[y:y+h, x:x+w]):
+            # Offset crop coordinates before checking or returning a candidate.
             dx, dy, dw, dh = detection.box
             candidate = (dx+x, dy+y, dw, dh)
             rw, rh = job.reference[2:]
@@ -136,6 +203,8 @@ def detect(backend, job, templates, appearance, gap):
                 if record is not None:
                     record["reason"] = "size_gate_failed"
                 continue
+            # Kalman uses stabilized coordinates. Reject small off-motion
+            # candidates before spending a FEAR template call on them.
             motion = job.estimate.accepts(map_box(candidate, inverse))
             if record is not None:
                 record.update(motion=bool(motion), width_ratio=dw/rw, height_ratio=dh/rh)
@@ -148,10 +217,10 @@ def detect(backend, job, templates, appearance, gap):
             if record is not None:
                 record.update(appearance=score, reason="appearance_below_threshold" if score < appearance else "lower_rank")
             eligible.append((score, motion, detection.score, candidate, features, record))
+        # Rank by appearance. Motion can break a close tie in eligible crops.
         verified = sorted((item for item in eligible if item[0] >= appearance),
                           key=lambda item: item[0], reverse=True)
-        info = {} if diagnostics is None else dict(search_crop=crop, search_crops=attempted,
-                                                   candidates=diagnostics)
+        trace = None if diagnostics is None else RecoveryTrace(crop, attempted, diagnostics)
         selected = None
         selection_reason = "selected"
         if verified and (len(verified) == 1 or verified[0][0]-verified[1][0] >= gap):
@@ -166,21 +235,23 @@ def detect(backend, job, templates, appearance, gap):
             score, _, _, candidate, features, record = selected
             if record is not None:
                 record["reason"] = selection_reason
+            # A verified handoff supplies the template for FEAR confirmation.
             templates[job.id] = features
-            return dict(info, box=candidate, appearance=score, template=True, reset=True)
+            return RecoveryResult(candidate, appearance=score, template=True, reset=True, trace=trace)
         if diagnostics is not None and len(verified) > 1:
             for item in verified:
                 item[-1]["reason"] = "ambiguous_appearance"
+        # A confidence-only handoff corrects Kalman and keeps the old template.
         if not verified and not fallback and not job.jump_recovery:
             matches = [item for item in eligible if item[1]]
             if len(matches) == 1 and matches[0][2] >= params.CONFIDENCE_FALLBACK_SCORE:
                 if diagnostics is not None:
                     matches[0][-1]["reason"] = "selected_confidence_fallback"
-                return dict(info, box=matches[0][3], template=False, reset=False)
-    if diagnostics is None:
-        return dict(box=None)
-    return dict(box=None, candidates=diagnostics, search_crop=attempted[-1]["box"] if attempted else None,
-                search_crops=attempted)
+                return RecoveryResult(matches[0][3], template=False, reset=False, trace=trace)
+    trace = None
+    if diagnostics is not None:
+        trace = RecoveryTrace(attempted[-1]["box"] if attempted else None, attempted, diagnostics)
+    return RecoveryResult(box=None, trace=trace)
 
 
 def run_worker(connection, factory, appearance, gap):
@@ -199,7 +270,7 @@ def run_worker(connection, factory, appearance, gap):
                     templates[job.id] = backend.template(frame.image, frame.seed.box)
                     result = dict(box=frame.seed.box, template=True)
                 elif job.mode is JobMode.DETECT:
-                    result = detect(backend, job, templates, appearance, gap)
+                    result = detect(backend, job, templates, appearance, gap).to_record()
                 else:
                     predicted, _, _ = job.estimate.geometry(frame.pose)
                     box, score = backend.track(frame.image, predicted, templates[job.template_id])

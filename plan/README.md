@@ -129,3 +129,7 @@
 - [0064 Shared inference response type](0064-share-inference-response-type.md) — Use one dataclass through both commit methods. Implemented and verified. Commit Pending.
 
 - [0065 Tracker decision enum](0065-tracker-decision-enum.md) — Replace internal decision literals with typed outcomes. Implemented and verified. Commit Pending.
+
+- [0066 Document worker detection](0066-document-worker-detect.md) — Explain the YOLO recovery flow and annotate `worker.detect()`. Implemented and verified. Commit Pending.
+
+- [0067 Typed YOLO recovery result](0067-typed-yolo-recovery-result.md) — Return a dataclass from `worker.detect()` and preserve its wire format. Implemented and verified. Commit Pending.
