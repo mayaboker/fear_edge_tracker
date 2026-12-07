@@ -70,11 +70,11 @@ def collect_samples(capture, models, template, box):
                        **{field: models.last_track_timing[field] for field in TIMING_FIELDS})
 
 
-def summarize(samples):
+def summarize(samples, fields=TIMING_FIELDS):
     if not samples:
         raise ValueError("Video ended before any warm search frames could be measured")
     stages = {}
-    for field in TIMING_FIELDS:
+    for field in fields:
         values = [sample[field] for sample in samples]
         median, p95 = np.percentile(values, (50, P95_PERCENTILE)) / NANOSECONDS_PER_MILLISECOND
         stages[field.removesuffix("_ns")] = dict(median_ms=float(median), p95_ms=float(p95))

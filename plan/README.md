@@ -95,3 +95,13 @@
 - [0047 Kalman replay rate](0047-kalman-replay-rate.md) — Publish estimates per retained frame using background camera fitting and deadline pacing. Deployed and verified on Radxa. Rate target missed. Commit Pending.
 
 - [0048 Separate debug and telemetry](0048-separate-debug-telemetry.md) — Move debug flow and rich diagnostics off the production tracker path. Implemented locally. Radxa verification pending. Commit Pending.
+
+- [0049 Radxa FEAR first 100 frames](0049-radxa-fear-first-100.md) — Print latency and ground-truth IoU for a fixed headless Car1 run. Implemented and verified on Radxa. Commit Pending.
+
+- [0050 Radxa FEAR stabilization benchmark](0050-radxa-fear-stabilization-benchmark.md) — Include camera stabilization in headless FEAR search timing. Implemented and verified on Radxa. Commit Pending.
+
+- [0051 Radxa FEAR with Kalman](0051-radxa-fear-kalman-benchmark.md) — Measure stabilized Kalman-guided FEAR search and ground-truth IoU. Implemented and verified on Radxa. Commit Pending.
+
+- [0052 Radxa FEAR 200 frames](0052-radxa-fear-200-frames.md) — Measure stabilized Kalman-guided FEAR over the first 200 Car1 frames. Implemented and verified on Radxa. Commit Pending.
+
+- [0053 Radxa replay thread limits](0053-radxa-replay-thread-limits.md) — Set OpenBLAS and OpenMP thread limits in the VS Code task. Implemented and verified. Commit Pending.

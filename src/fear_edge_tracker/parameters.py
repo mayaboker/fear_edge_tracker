@@ -179,6 +179,12 @@ FEAR_BENCHMARK_WARMUP_FRAMES = 10
 # Maximum number of warm search frames measured in the headless benchmark.
 FEAR_BENCHMARK_MAX_FRAMES = 300
 
+# Number of consecutive stored Car1 frames measured by the Radxa summary, including frame zero.
+FEAR_RADXA_BENCHMARK_FRAMES = 200
+
+# Minimum IoU counted as a successful localization in the Radxa summary, in [0, 1].
+FEAR_RADXA_BENCHMARK_SUCCESS_IOU = 0.50
+
 # Allow the host simulator to compile its three RK3588 graphs before the worker is ready.
 RKNN_SIM_STARTUP_SECONDS = 60.
 

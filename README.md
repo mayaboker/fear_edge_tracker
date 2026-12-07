@@ -148,6 +148,43 @@ benchmark uses the same search box on every frame and records the predicted
 box and score. Use annotated ground truth and a full tracker run to evaluate
 end-to-end tracking accuracy.
 
+### Radxa FEAR first 200 frames
+
+On the Radxa, run the fixed Car1 search benchmark from the project directory.
+
+```sh
+.venv/bin/python scripts/benchmark_fear_radxa.py
+```
+
+The command prints one summary and creates no log file. It reports preprocessing,
+inference, postprocessing, and total time for cold frame 0, followed by medians
+and ground-truth IoU for frames 1–199. Frame 0 supplies the template and search
+box. The search box stays fixed throughout the run.
+
+To measure synchronous camera stabilization with the same video and FEAR models,
+run the stabilized variant.
+
+```sh
+.venv/bin/python scripts/benchmark_fear_radxa_stabilized.py
+```
+
+The stabilization checkpoint covers camera pose fitting and projection of the
+search box into the current frame. FEAR reads the original image and the
+ground-truth comparison uses current-frame coordinates. Total time includes
+stabilization, preprocessing, inference, and postprocessing.
+
+To guide each FEAR search with Kalman prediction, run the third variant.
+Use the same thread limits when comparing all three commands on the Radxa.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python scripts/benchmark_fear_radxa_kalman.py
+```
+
+Kalman predicts in stabilized coordinates and corrects from FEAR boxes that
+meet the tracking confidence threshold. Its timing row includes prediction,
+projection, and correction. Ground-truth IoU still uses the raw FEAR box for
+each frame so it can be compared with the other variants.
+
 ### Frame-exact debugging
 
 Run **FEAR Edge Tracker: Debug Car1** from VS Code's **Tasks: Run Task** menu, or launch the example directly.
@@ -201,7 +238,7 @@ measure the workstation. The board backend still uses `models/rknn/`.
 
 ### Radxa hardware replay
 
-From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. Press **Space** in the forwarded window to confirm the YOLO selection. Each run prints its remote log path.
+From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. The task sets `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python on the board. Press **Space** in the forwarded window to confirm the YOLO selection. Each run prints its remote log path.
 
 ### Python API
 
