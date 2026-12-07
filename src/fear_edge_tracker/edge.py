@@ -381,9 +381,10 @@ class TrackerCore:
         self._reference = box
         self._template = self._trusted = job.id
         self._set_status(Status.TRACKING)
-        logger.info("Tracking acquired for target {} at frame {}", self._target, job.frame.id)
         if age > self._freshness:
             self._lost("seed measurement expired")
+        else:
+            logger.info("Started FEAR tracking for target {} at frame {}", self._target, job.frame.id)
 
     def _detect_fear_jump(self, capture_time, box, response, *, detailed):
         appearance = response.get("appearance")

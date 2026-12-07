@@ -111,3 +111,5 @@
 - [0055 YOLO automatic replay startup](0055-yolo-auto-start-replay.md) — Search until YOLO finds the requested class, then start FEAR automatically. Implemented and verified. Commit Pending.
 
 - [0056 Frame-aligned replay camera poses](0056-restore-frame-aligned-replay-poses.md) — Fit camera motion before publishing each replay frame. Implemented and verified. Commit Pending.
+
+- [0057 Replay startup log lines](0057-replay-search-tracking-logs.md) — Show the transition from YOLO search to FEAR tracking. Implemented and verified. Commit Pending.

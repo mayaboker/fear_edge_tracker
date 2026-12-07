@@ -211,6 +211,7 @@ def dashed_box(image, box, color):
 
 
 def find_replay_seed(capture, directory, engine, class_id):
+    logger.info("Starting YOLO search for class {}", class_id)
     detector = ModelFactory(directory, engine, graphs=("visdrone",))()
     try:
         for frame_id in count():
