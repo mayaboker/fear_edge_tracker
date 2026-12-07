@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from ..edge import TrackerCore
 from ..types import Status
-from ..worker import recovery_regions
+from ..worker import JobMode, recovery_regions
 
 
 class DebugSession:
@@ -50,8 +50,8 @@ class DebugSession:
                     preview_frame = replace(frame, time=next_capture_time, seed=None,
                                             pose=pose, pose_frame=pose_frame, pose_time=pose_time)
                     job = tracker._plan_job(preview_frame, 0)
-                    next_operation = job.mode
-                    if next_operation == "detect":
+                    next_operation = job.mode.value
+                    if job.mode is JobMode.DETECT:
                         preview_crops = recovery_regions(job)
                         previews = [crop["box"] for crop in preview_crops]
                     else:

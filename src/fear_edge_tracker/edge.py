@@ -16,7 +16,7 @@ from .motion import Box, Estimate, clip, iou, map_box, observation
 from .pipeline import PRODUCTION_SUBMISSION, Frame, InferenceInbox
 from .telemetry.records import publication_record
 from .types import Detection, InferenceBackend, Status, TrackingResult
-from .worker import Job, run_worker
+from .worker import Job, JobMode, run_worker
 
 try:
     PACKAGE_VERSION = version("fear-edge-tracker")
@@ -277,8 +277,8 @@ class TrackerCore:
                              self._active.id, self._active.frame.id, self._active.mode, elapsed, deadline)
             self._emit("worker_stalled", job_id=self._active.id if self._active else None)
 
-    def _next_mode(self):
-        return "detect" if self._status == Status.LOST and self._detector_turn else "track"
+    def _next_mode(self) -> JobMode:
+        return JobMode.DETECT if self._status == Status.LOST and self._detector_turn else JobMode.TRACK
 
     def _fresh_hint(self, capture_time, pose):
         if self._weak_hint is not None and capture_time-self._weak_hint[0] <= params.RECOVERY_WEAK_HINT_SECONDS:
@@ -331,10 +331,10 @@ class TrackerCore:
 
     def _plan_job(self, frame, job_id):
         """Build a job from committed state without consuming any recovery inputs."""
-        mode = "seed" if frame.seed is not None else self._next_mode()
-        prediction = None if mode == "seed" else self._estimate.predict(frame.time)
+        mode = JobMode.SEED if frame.seed is not None else self._next_mode()
+        prediction = None if mode is JobMode.SEED else self._estimate.predict(frame.time)
         hint = self._fresh_hint(frame.time, frame.pose)
-        fear_search = self._fear_search_region(frame.time, frame.pose) if mode == "detect" else None
+        fear_search = self._fear_search_region(frame.time, frame.pose) if mode is JobMode.DETECT else None
         return Job(job_id, frame, mode, prediction, self._reference, self._template,
                    self._trusted, hint, fear_search, self._jump_anchor is not None,
                    recovery_crop_scale=self._recovery_crop_scale, detailed=frame.detailed)
@@ -347,17 +347,17 @@ class TrackerCore:
             return None
         self._serial += 1
         self._active = self._plan_job(frame, self._serial)
-        if self._active.mode == "detect":
+        if self._active.mode is JobMode.DETECT:
             self._fear_search_anchor = None
         return self._active
 
-    def _commit(self, job, response):
+    def _commit(self, job: Job, response: dict[str, Any]) -> str:
         frame = job.frame
         age = self._latest_time-frame.time
         if self._stalled or frame.target != self._target:
             return "discarded"
-        if job.mode != "seed" and age > self._history:
-            if self._status == Status.LOST and job.mode == "track":
+        if job.mode is not JobMode.SEED and age > self._history:
+            if self._status == Status.LOST and job.mode is JobMode.TRACK:
                 self._lost("expired recovery result")
             return "expired"
         if "error" in response:
@@ -367,12 +367,12 @@ class TrackerCore:
         if raw is not None and len(raw) == 4 and all(isfinite(value) for value in raw):
             box = clip(raw, frame.image.shape[1], frame.image.shape[0])
         stabilized = map_box(box, np.linalg.inv(frame.pose)) if box is not None else None
-        if job.mode == "seed":
+        if job.mode is JobMode.SEED:
             if box is None:
                 return "seed_failed"
             self._commit_seed(job, box, stabilized, age)
             return "seeded"
-        if job.mode == "detect":
+        if job.mode is JobMode.DETECT:
             self._confirmations = 0
             if box is None:
                 return "no_match"
@@ -598,7 +598,7 @@ class TrackerCore:
             elif event == "started":
                 self._started = value if self._clock is monotonic else self._clock()
                 self._emit("inference_started", job_id=self._active.id, frame_id=self._active.frame.id,
-                           engine=self._active.mode)
+                           engine=self._active.mode.value)
             elif event == "result":
                 self._watchdog()
                 job = self._active
@@ -615,13 +615,13 @@ class TrackerCore:
                 frame = job.frame
                 self._submission_policy.committed(self, frame, status_before, value.get("reason", decision))
                 detail = dict(job_id=job.id, frame_id=frame.id, target_id=frame.target,
-                              engine=job.mode, decision=decision, **value)
+                              engine=job.mode.value, decision=decision, **value)
                 if job.detailed:
                     detail.update(pose_frame=frame.pose_frame,
                                   pose_age=None if frame.pose_time is None else frame.time-frame.pose_time)
                 if job.frame.target == self._target:
                     self._last_decision = detail
-                    if job.mode == "track" and decision not in ("expired", "discarded"):
+                    if job.mode is JobMode.TRACK and decision not in ("expired", "discarded"):
                         self._last_tracker_decision = detail
                 if self._log is not None:
                     self._emit("inference_finished", job_id=job.id, frame_id=frame.id, duration_ms=elapsed_ms)

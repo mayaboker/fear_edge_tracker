@@ -1,5 +1,6 @@
 """Inference subprocess protocol and recovery candidate selection."""
 from dataclasses import dataclass
+from enum import StrEnum
 import time
 import numpy as np
 from . import parameters as params
@@ -7,11 +8,17 @@ from .motion import map_box, recovery_geometry
 from .telemetry.records import candidate_record
 
 
+class JobMode(StrEnum):
+    SEED = "seed"
+    TRACK = "track"
+    DETECT = "detect"
+
+
 @dataclass
 class Job:
     id: int
     frame: object
-    mode: str
+    mode: JobMode
     estimate: object
     reference: object
     template_id: int | None
@@ -188,10 +195,10 @@ def run_worker(connection, factory, appearance, gap):
             try:
                 templates = {key: templates[key] for key in {job.template_id, job.trusted_id} if key is not None}
                 frame = job.frame
-                if job.mode == "seed":
+                if job.mode is JobMode.SEED:
                     templates[job.id] = backend.template(frame.image, frame.seed.box)
                     result = dict(box=frame.seed.box, template=True)
-                elif job.mode == "detect":
+                elif job.mode is JobMode.DETECT:
                     result = detect(backend, job, templates, appearance, gap)
                 else:
                     predicted, _, _ = job.estimate.geometry(frame.pose)

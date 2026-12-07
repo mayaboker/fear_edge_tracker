@@ -403,6 +403,8 @@ class ProductionDiagnosticsTests(unittest.TestCase):
 
             _, accepted, invalid, failed = decisions
             self.assertEqual(accepted["decision"], "accepted")
+            self.assertIs(type(accepted["engine"]), str)
+            self.assertEqual(accepted["engine"], "track")
             self.assertEqual(accepted["score"], .99)
             self.assertAlmostEqual(accepted["appearance"], 1.)
             self.assertEqual(accepted["prediction_iou"], 1.)

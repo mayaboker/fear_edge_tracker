@@ -121,3 +121,7 @@
 - [0060 Type FEAR result commitment](0060-type-commit-track.md) — Annotate the inputs and return type of `_commit_track()`. Implemented and verified. Commit Pending.
 
 - [0061 Type the track response](0061-track-response-dataclass.md) — Give only the FEAR commit response a typed dataclass. Implemented and verified. Commit Pending.
+
+- [0062 Type worker result dispatch](0062-type-commit-dispatch.md) — Annotate the `TrackerCore._commit()` signature. Implemented and verified. Commit Pending.
+
+- [0063 Inference job mode enum](0063-inference-job-mode-enum.md) — Replace internal job mode strings with a typed enum. Implemented and verified. Commit Pending.
