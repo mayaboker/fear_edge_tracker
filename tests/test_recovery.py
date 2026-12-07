@@ -1,4 +1,5 @@
 """YOLO handoff checks for small distractors and ambiguous detections."""
+import pickle
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -6,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from fear_edge_tracker import Detection
-from fear_edge_tracker.worker import Job, JobMode, RecoveryResult, RecoveryTrace, detect
+from fear_edge_tracker.worker import InferenceResult, Job, JobMode, RecoveryResult, RecoveryTrace, detect
 
 
 class RecoveryTests(unittest.TestCase):
@@ -68,3 +69,19 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(result.to_record(), {
             "box": None, "search_crop": None, "search_crops": [], "candidates": [],
         })
+
+
+    def test_result_round_trips_without_flattening_optional_fields(self):
+        result = InferenceResult(
+            box=(65., 35., 39., 20.), score=0., template=False,
+            fear_timing={"engine": "onnx", "template_refresh_ns": None},
+        )
+        received = pickle.loads(pickle.dumps(result))
+        received.diagnostics["reason"] = "low_confidence"
+        self.assertIsInstance(received, InferenceResult)
+        self.assertEqual(received.to_record(), {
+            "box": (65., 35., 39., 20.), "score": 0., "template": False,
+            "fear_timing": {"engine": "onnx", "template_refresh_ns": None},
+            "reason": "low_confidence",
+        })
+        self.assertNotIn("reason", result.to_record())

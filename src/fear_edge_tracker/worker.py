@@ -1,6 +1,6 @@
 """Inference subprocess protocol and recovery candidate selection."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from multiprocessing.connection import Connection
 import time
@@ -42,14 +42,18 @@ class RecoveryTrace:
 
 
 @dataclass(frozen=True, slots=True)
-class RecoveryResult:
-    """YOLO recovery outcome before conversion to the worker protocol."""
+class InferenceResult:
+    """Inference outcome shared by the worker and tracker."""
 
     box: Box | None
     appearance: float | None = None
     template: bool | None = None
     reset: bool | None = None
     trace: RecoveryTrace | None = None
+    score: float | None = None
+    error: str | None = None
+    fear_timing: dict[str, int | str | None] | None = None
+    diagnostics: dict[str, Any] = field(default_factory=dict, init=False)
 
     def to_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {"box": self.box}
@@ -62,7 +66,17 @@ class RecoveryResult:
         if self.trace is not None:
             record.update(search_crop=self.trace.search_crop, search_crops=self.trace.search_crops,
                           candidates=self.trace.candidates)
+        if self.score is not None:
+            record["score"] = self.score
+        if self.error is not None:
+            record["error"] = self.error
+        if self.fear_timing is not None:
+            record["fear_timing"] = self.fear_timing
+        record.update(self.diagnostics)
         return record
+
+
+RecoveryResult = InferenceResult
 
 
 def similarity(a, b):
@@ -276,7 +290,8 @@ def run_worker(
     ----------
     connection
         The worker's end of the bidirectional pipe. It receives Job objects
-        and sends ready, started, result, or fatal messages to the tracker.
+        and sends ready, started, result, or fatal messages. Result messages
+        carry InferenceResult objects.
     factory
         A zero-argument callable that constructs the inference backend
         inside the worker process.
@@ -300,26 +315,29 @@ def run_worker(
                 frame = job.frame
                 if job.mode is JobMode.SEED:
                     templates[job.id] = backend.template(frame.image, frame.seed.box)
-                    result = dict(box=frame.seed.box, template=True)
+                    result = InferenceResult(box=frame.seed.box, template=True)
                 elif job.mode is JobMode.DETECT:
-                    result = detect(backend, job, templates, appearance, gap).to_record()
+                    result = detect(backend, job, templates, appearance, gap)
                 else:
                     predicted, _, _ = job.estimate.geometry(frame.pose)
                     box, score = backend.track(frame.image, predicted, templates[job.template_id])
-                    result = dict(box=box, score=float(score))
+                    score = float(score)
+                    similarity_score = None
                     timing = getattr(backend, "last_track_timing", None)
                     if timing is not None:
-                        result["fear_timing"] = dict(timing, template_refresh_ns=None)
+                        timing = dict(timing, template_refresh_ns=None)
                     if box is not None and len(box) == 4 and np.all(np.isfinite(box)) and min(box[2:]) > 0:
                         template_started = time.perf_counter_ns() if timing is not None else None
                         features = backend.template(frame.image, box)
                         if template_started is not None:
-                            result["fear_timing"]["template_refresh_ns"] = time.perf_counter_ns() - template_started
-                        result["appearance"] = similarity(features, templates[job.trusted_id])
+                            timing["template_refresh_ns"] = time.perf_counter_ns() - template_started
+                        similarity_score = similarity(features, templates[job.trusted_id])
                         templates[job.id] = features
+                    result = InferenceResult(box=box, score=score, appearance=similarity_score,
+                                             fear_timing=timing)
                 connection.send(("result", result))
             except Exception as error:
-                connection.send(("result", dict(box=None, error=f"{type(error).__name__}: {error}")))
+                connection.send(("result", InferenceResult(box=None, error=f"{type(error).__name__}: {error}")))
     except (EOFError, BrokenPipeError, ConnectionResetError):
         pass
     except Exception as error:

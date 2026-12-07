@@ -1,14 +1,12 @@
 """Frame publication, selection state, and inference supervision."""
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from math import hypot, isfinite
 import multiprocessing as mp
 from threading import Condition, Thread
 from time import monotonic
-from typing import Any
 import numpy as np
 from loguru import logger
 
@@ -17,7 +15,7 @@ from .motion import Box, Estimate, clip, iou, map_box, observation
 from .pipeline import PRODUCTION_SUBMISSION, Frame, InferenceInbox
 from .telemetry.records import publication_record
 from .types import Detection, InferenceBackend, Status, TrackingResult
-from .worker import Job, JobMode, run_worker
+from .worker import InferenceResult, Job, JobMode, run_worker
 
 try:
     PACKAGE_VERSION = version("fear-edge-tracker")
@@ -42,29 +40,6 @@ class _Decision(StrEnum):
     ACCEPTED = "accepted"
     CONFIRMATION_REJECTED = "confirmation_rejected"
     LOW_SCORE_OR_INVALID = "low_score_or_invalid"
-
-
-@dataclass(frozen=True, slots=True)
-class _InferenceResponse:
-    box: Box | None
-    score: float | None
-    appearance: float | None
-    error: str | None
-    reset: bool | None
-    template: bool | None
-    record: dict[str, Any]
-
-    @classmethod
-    def from_record(cls, record: dict[str, Any]) -> "_InferenceResponse":
-        return cls(
-            box=record["box"],
-            score=record.get("score"),
-            appearance=record.get("appearance"),
-            error=record.get("error"),
-            reset=record.get("reset"),
-            template=record.get("template"),
-            record=record,
-        )
 
 
 class TrackerCore:
@@ -340,7 +315,7 @@ class TrackerCore:
             return (observation(box)[:2]-observation(previous[1])[:2])/elapsed
         return None
 
-    def _remember_weak_hint(self, job, response: _InferenceResponse, box):
+    def _remember_weak_hint(self, job, response: InferenceResult, box):
         previous, self._weak_observation = self._weak_observation, None
         score = response.score if response.score is not None else 0.
         appearance = response.appearance if response.appearance is not None else -1.
@@ -357,7 +332,7 @@ class TrackerCore:
         offset = center-job.estimate.state[:2]
         if iou(box, prior_box) >= params.RECOVERY_WEAK_HINT_IOU and travel @ offset > 0:
             self._weak_hint = (capture_time, box)
-            response.record["recovery_hint_qualified"] = True
+            response.diagnostics["recovery_hint_qualified"] = True
 
     def _plan_job(self, frame, job_id):
         """Build a job from committed state without consuming any recovery inputs."""
@@ -381,7 +356,7 @@ class TrackerCore:
             self._fear_search_anchor = None
         return self._active
 
-    def _commit(self, job: Job, response: _InferenceResponse) -> _Decision:
+    def _commit(self, job: Job, response: InferenceResult) -> _Decision:
         frame = job.frame
         age = self._latest_time-frame.time
         if self._stalled or frame.target != self._target:
@@ -428,7 +403,7 @@ class TrackerCore:
         else:
             logger.info("Started FEAR tracking for target {} at frame {}", self._target, job.frame.id)
 
-    def _detect_fear_jump(self, capture_time, box, response: _InferenceResponse, *, detailed):
+    def _detect_fear_jump(self, capture_time, box, response: InferenceResult, *, detailed):
         appearance = response.appearance
         if len(self._accepted_fear) < 2 or appearance is None or not isfinite(appearance):
             return False
@@ -442,7 +417,7 @@ class TrackerCore:
         distance = float(np.linalg.norm(observation(box)[:2]-expected)/hypot(*previous[2:]))
         drop = float(previous_appearance-appearance)
         if detailed:
-            response.record.update(
+            response.diagnostics.update(
                 jump_distance=distance, jump_distance_threshold=params.FEAR_JUMP_MIN_DISTANCE,
                 jump_appearance_drop=drop, jump_appearance_drop_threshold=params.FEAR_JUMP_MIN_APPEARANCE_DROP,
             )
@@ -456,7 +431,7 @@ class TrackerCore:
     def _commit_track(
         self,
         job: Job,
-        response: _InferenceResponse,
+        response: InferenceResult,
         box: Box | None,
         stabilized: Box | None,
         age: float,
@@ -476,8 +451,7 @@ class TrackerCore:
             and the Kalman estimate predicted to that frame's capture time.
         response
             The typed FEAR score, appearance similarity, and inference error.
-            Diagnostics and rejection reasons are added to its backing worker
-            record for replay and telemetry.
+            Diagnostics and rejection reasons are added for replay and telemetry.
         box
             The FEAR box clipped to the searched image, as
             (x, y, width, height) in pixels, or None if invalid.
@@ -495,9 +469,9 @@ class TrackerCore:
         Replay and telemetry use its string value.
         """
         lost = self._status == Status.LOST
-        response.record["score_threshold"] = self._score
+        response.diagnostics["score_threshold"] = self._score
         if job.detailed:
-            response.record.update(appearance_threshold=self._appearance, freshness_threshold=self._freshness, age=age)
+            response.diagnostics.update(appearance_threshold=self._appearance, freshness_threshold=self._freshness, age=age)
 
         # Even a weak FEAR box can help place the next YOLO search crop.
         self._remember_weak_hint(job, response, stabilized)
@@ -509,11 +483,11 @@ class TrackerCore:
             # Image-space overlap gates recovery. Motion distance is diagnostic.
             overlap = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
             if job.detailed:
-                response.record["prediction_iou"] = overlap
-                response.record["motion_distance"] = job.estimate.distance_squared(stabilized)
+                response.diagnostics["prediction_iou"] = overlap
+                response.diagnostics["motion_distance"] = job.estimate.distance_squared(stabilized)
 
         if score_ok and not lost and self._detect_fear_jump(job.frame.time, stabilized, response, detailed=job.detailed):
-            response.record["reason"] = "tracker_jump"
+            response.diagnostics["reason"] = "tracker_jump"
             return _Decision.TRACKER_JUMP
 
         appearance = response.appearance if response.appearance is not None else -1.
@@ -538,14 +512,14 @@ class TrackerCore:
         self._reject_track(job, response, reason, stabilized, fear_velocity)
         return _Decision.CONFIRMATION_REJECTED if score_ok else _Decision.LOW_SCORE_OR_INVALID
 
-    def _reject_track(self, job, response: _InferenceResponse, reason, stabilized, fear_velocity):
+    def _reject_track(self, job, response: InferenceResult, reason, stabilized, fear_velocity):
         self._rejections += 1
         lost = self._status == Status.LOST
         if job.detailed:
-            response.record["rejections"] = self._rejections
+            response.diagnostics["rejections"] = self._rejections
             if lost:
-                response.record["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
-        response.record["reason"] = reason
+                response.diagnostics["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
+        response.diagnostics["reason"] = reason
         score = response.score
         early_yolo = (params.LOW_FEAR_SCORE_TRIGGERS_YOLO and reason == "low_confidence"
                       and score is not None and isfinite(score))
@@ -557,7 +531,7 @@ class TrackerCore:
         else:
             self._set_status(Status.COASTING)
 
-    def _accept_track(self, job, response: _InferenceResponse, box, stabilized) -> _Decision:
+    def _accept_track(self, job, response: InferenceResult, box, stabilized) -> _Decision:
         lost = self._status == Status.LOST
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
@@ -610,7 +584,7 @@ class TrackerCore:
         event, value = connection.recv()
         if event not in ("ready", "fatal", "started", "result"):
             raise RuntimeError(f"Unexpected inference worker event: {event!r}")
-        if event == "result" and (not isinstance(value, dict) or "box" not in value):
+        if event == "result" and not isinstance(value, InferenceResult):
             raise RuntimeError("Inference worker returned an invalid result")
         with self._condition:
             if event == "ready":
@@ -633,12 +607,12 @@ class TrackerCore:
                 if self._log is not None:
                     elapsed_ms = None if self._started is None else (self._clock()-self._started)*1000
                 status_before = self._status
-                response = _InferenceResponse.from_record(value)
+                response = value
                 if response.error is not None:
                     logger.error("Inference job {} at frame {} ({}) failed: {}",
                                  job.id, job.frame.id, job.mode, response.error)
                 decision = self._commit(job, response)
-                reason = value.get("reason", decision.value)
+                reason = response.diagnostics.get("reason", decision.value)
                 if job.detailed and decision in (
                     _Decision.EXPIRED, _Decision.DISCARDED, _Decision.NO_MATCH,
                     _Decision.CONFIRMATION_REJECTED, _Decision.LOW_SCORE_OR_INVALID,
@@ -648,7 +622,7 @@ class TrackerCore:
                 frame = job.frame
                 self._submission_policy.committed(self, frame, status_before, reason)
                 detail = dict(job_id=job.id, frame_id=frame.id, target_id=frame.target,
-                              engine=job.mode.value, decision=decision.value, **value)
+                              engine=job.mode.value, decision=decision.value, **response.to_record())
                 if job.detailed:
                     detail.update(pose_frame=frame.pose_frame,
                                   pose_age=None if frame.pose_time is None else frame.time-frame.pose_time)

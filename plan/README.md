@@ -135,3 +135,5 @@
 - [0067 Typed YOLO recovery result](0067-typed-yolo-recovery-result.md) — Return a dataclass from `worker.detect()` and preserve its wire format. Implemented and verified. Commit Pending.
 
 - [0068 Document the inference worker](0068-document-inference-worker.md) — Annotate and explain the subprocess entry point. Implemented and verified. Commit Pending.
+
+- [0069 Typed inference process results](0069-typed-inference-process-result.md) — Carry one typed result through the worker and tracker. Implemented and verified. Commit Pending.
