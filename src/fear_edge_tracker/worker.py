@@ -181,6 +181,9 @@ def run_worker(connection, factory, appearance, gap):
                     predicted, _, _ = job.estimate.geometry(frame.pose)
                     box, score = backend.track(frame.image, predicted, templates[job.template_id])
                     result = dict(box=box, score=float(score))
+                    timing = getattr(backend, "last_track_timing", None)
+                    if timing is not None:
+                        result["fear_timing"] = timing
                     if box is not None and len(box) == 4 and np.all(np.isfinite(box)) and min(box[2:]) > 0:
                         features = backend.template(frame.image, box)
                         result["appearance"] = similarity(features, templates[job.trusted_id])

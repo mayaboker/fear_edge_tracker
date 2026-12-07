@@ -96,6 +96,17 @@ remote checkout.
 
 Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, replay and debug fit the camera pose before submitting each retained frame. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
 
+### FEAR stage timing
+
+Set `FEAR_TRACK_TIMING = True` in `src/fear_edge_tracker/parameters.py` and
+start replay with `--log` and a new output path. Each completed FEAR track
+record has a `fear_timing` object in the `measurement_decision` event. It
+contains the engine name and integer durations in nanoseconds
+(`preprocess_ns`, `inference_ns`, `postprocess_ns`, and `track_total_ns`).
+Inference includes runtime input binding and finite-output validation.
+These timings cover the search graph. Template generation and worker
+scheduling are outside the timing window.
+
 ### Frame-exact debugging
 
 Run **FEAR Edge Tracker: Debug Car1** from VS Code's **Tasks: Run Task** menu, or launch the example directly.

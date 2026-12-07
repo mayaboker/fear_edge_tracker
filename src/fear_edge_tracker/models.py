@@ -1,91 +1,51 @@
-"""ONNX Runtime and RKNN Lite2 model adapters."""
+"""FEAR and VisDrone model pipelines."""
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter_ns
 
 import cv2
 import numpy as np
 
 from . import parameters as params
 from .motion import clip
+from .rknn_build import build_rk3588_fp16 as build_rk3588_fp16
 from .types import Detection
-
-def build_rk3588_fp16(path):
-    """Build an RKNN graph for export or local simulation."""
-    from rknn.api import RKNN
-
-    model = RKNN(verbose=False)
-    try:
-        for operation, action in (
-            ("configure", lambda: model.config(target_platform=params.RKNN_TARGET_PLATFORM,
-                                              float_dtype=params.RKNN_FLOAT_DTYPE)),
-            ("load ONNX", lambda: model.load_onnx(model=str(path))),
-            ("build FP16", lambda: model.build(do_quantization=False)),
-        ):
-            if action() != 0:
-                raise RuntimeError(f"{path}: RKNN {operation} failed")
-        return model
-    except BaseException:
-        model.release()
-        raise
 
 
 @dataclass(frozen=True)
 class ModelFactory:
     directory: Path
     engine: str = params.DEFAULT_ENGINE
+    graphs: tuple[str, ...] = params.GRAPHS
 
     def __call__(self):
-        return Models(Path(self.directory), self.engine)
+        return Models(self.directory, self.engine, graphs=self.graphs)
+
+    @staticmethod
+    def _open_engine(directory, engine, graphs):
+        if engine == "onnx":
+            from .engines.onnx import OnnxEngine
+
+            return OnnxEngine(directory, graphs)
+        if engine == "rknn":
+            from .engines.rknn import RknnEngine
+
+            return RknnEngine(directory, graphs)
+        if engine == "rknn-sim":
+            from .engines.rknn_sim import RknnSimulatorEngine
+
+            return RknnSimulatorEngine(directory, graphs)
+        raise ValueError(f"Unknown inference engine {engine}")
 
 
 class Models:
     def __init__(self, directory, engine, *, graphs=params.GRAPHS):
-        if engine not in ("onnx", "rknn", "rknn-sim"):
-            raise ValueError(f"Unknown inference engine {engine}")
+        self._runtime = ModelFactory._open_engine(Path(directory), engine, graphs)
         self.engine = engine
-        self.sessions = {}
-        extension = "onnx" if engine == "rknn-sim" else engine
-        try:
-            for graph in graphs:
-                path = directory / f"{graph}.{extension}"
-                if not path.is_file():
-                    raise FileNotFoundError(f"Missing {graph} model at {path}")
-                self.sessions[graph] = self._open(path)
-        except BaseException:
-            self.close()
-            raise
-
-    def _open(self, path):
-        if self.engine == "onnx":
-            import onnxruntime as ort
-            options = ort.SessionOptions()
-            options.intra_op_num_threads = params.ONNX_THREADS
-            return ort.InferenceSession(str(path), sess_options=options, providers=["CPUExecutionProvider"])
-        if self.engine == "rknn-sim":
-            model = build_rk3588_fp16(path)
-            try:
-                if model.init_runtime() != 0:
-                    raise RuntimeError(f"{path}: RKNN simulator initialization failed")
-                return model
-            except BaseException:
-                model.release()
-                raise
-        from rknnlite.api import RKNNLite
-        model = RKNNLite()
-        try:
-            if model.load_rknn(str(path)) != 0 or model.init_runtime() != 0:
-                raise RuntimeError(f"Could not initialize {path}")
-        except BaseException:
-            model.release()
-            raise
-        return model
+        self.last_track_timing = None
 
     def _run(self, graph, *inputs):
-        session = self.sessions[graph]
-        if self.engine == "onnx":
-            values = session.run(None, dict(zip((node.name for node in session.get_inputs()), inputs, strict=True)))
-        else:
-            values = session.inference(inputs=list(inputs), data_format=["nchw"]*len(inputs))
+        values = self._runtime.run(graph, *inputs)
         if values is None or any(not np.isfinite(value).all() for value in values):
             raise RuntimeError(f"{graph} produced invalid output")
         return values
@@ -95,18 +55,31 @@ class Models:
         return self._run("fear_template", tensor)[0]
 
     def track(self, image, prediction, template):
+        self.last_track_timing = None
+        timing_enabled = params.FEAR_TRACK_TIMING
+        started = perf_counter_ns() if timing_enabled else 0
         tensor, geometry = fear_crop(image, prediction, params.SEARCH_SIZE, params.SEARCH_CONTEXT)
-        return decode_fear(*self._run("fear_search", tensor, template), geometry)
+        preprocessed = perf_counter_ns() if timing_enabled else 0
+        outputs = self._run("fear_search", tensor, template)
+        inferred = perf_counter_ns() if timing_enabled else 0
+        result = decode_fear(*outputs, geometry)
+        if timing_enabled:
+            finished = perf_counter_ns()
+            self.last_track_timing = dict(
+                engine=self.engine,
+                preprocess_ns=preprocessed-started,
+                inference_ns=inferred-preprocessed,
+                postprocess_ns=finished-inferred,
+                track_total_ns=finished-started,
+            )
+        return result
 
     def detect(self, image):
         tensor, mapping = detector_input(image)
         return decode_visdrone(self._run("visdrone", tensor)[0], mapping, image.shape[:2])
 
     def close(self):
-        if self.engine in ("rknn", "rknn-sim"):
-            for session in self.sessions.values():
-                session.release()
-        self.sessions.clear()
+        self._runtime.close()
 
 
 def fear_crop(image, box, size, context):

@@ -14,7 +14,7 @@ from loguru import logger
 
 from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, Status, parameters
 from fear_edge_tracker.camera import ReplayCameraMotion
-from fear_edge_tracker.models import ModelFactory, Models
+from fear_edge_tracker.models import ModelFactory
 
 LOGGING_CONFIG = {
     "handlers": [
@@ -325,7 +325,7 @@ def choose_replay_seed(capture, directory, engine, class_id, *, title=WINDOW):
     ok, image = capture.read()
     if not ok:
         raise click.ClickException("Could not read the first video frame")
-    detector = Models(directory, engine, graphs=("visdrone",))
+    detector = ModelFactory(directory, engine, graphs=("visdrone",))()
     try:
         candidates = [item for item in detector.detect(image) if item.class_id == class_id]
     finally:

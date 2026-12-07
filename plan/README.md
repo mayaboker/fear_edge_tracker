@@ -81,3 +81,5 @@
 - [0040 FEAR INT8 conversion](0040-fear-int8.md) — Export and validate the FEAR INT8 pair. Implemented and verified. Commit Pending.
 
 - [0041 Tracker status enum](0041-tracker-status-enum.md) — Publish and use documented tracker status members. Implemented and verified. Commit Pending.
+
+- [0042 Separate inference engines](0042-separate-inference-engines.md) — Isolate runtime ownership and measure FEAR stages. Implemented. Commit Pending.

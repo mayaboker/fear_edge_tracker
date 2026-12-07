@@ -170,6 +170,9 @@ CAMERA_MIN_INLIER_FRACTION = .50
 # "rknn" for a compatible board runtime.
 DEFAULT_ENGINE = "onnx"
 
+# Enable per-frame FEAR tracking stage durations in nanoseconds in structured replay telemetry.
+FEAR_TRACK_TIMING = False
+
 # Allow the host simulator to compile its three RK3588 graphs before the worker is ready.
 RKNN_SIM_STARTUP_SECONDS = 60.
 
