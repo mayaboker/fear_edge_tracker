@@ -75,3 +75,7 @@
 - [0037 Hide low-confidence FEAR boxes](0037-hide-low-confidence-fear-box.md) — Hide rejected low-score orange measurements in replay and debug. Implemented and verified. Commit Pending.
 
 - [0038 Car1 replay JSONL](0038-car1-replay-jsonl.md) — Enable project output logs for plain Replay Car1. Implemented and verified. Commit Pending.
+
+- [0039 Replay pipeline diagram](0039-replay-pipeline-diagram.md) — Show stabilization, FEAR, and YOLO in the architecture guide. Implemented and verified. Commit Pending.
+
+- [0040 FEAR INT8 conversion](0040-fear-int8.md) — Export and validate the FEAR INT8 pair. Implemented and verified. Commit Pending.

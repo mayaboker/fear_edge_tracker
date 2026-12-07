@@ -2,6 +2,59 @@
 
 FEAR Edge Tracker is a Python library for tracking one selected object in video. It returns a Kalman prediction for every submitted frame. FEAR-XS supplies visual measurements while tracking, and VisDrone YOLO searches for the target after loss. The library uses CPU ONNX Runtime for workstation use and supports RKNN Toolkit Lite2 for RK3588 deployment.
 
+## Image capture to bounding box
+
+```mermaid
+flowchart LR
+    A["Capture image"] --> B["Submit frame and timestamp"]
+    B --> C["Predict target position"]
+    C --> D["Publish bounding-box result"]
+    B --> E["Run visual inference in background"]
+    E --> F["Correct target estimate"]
+    F -.->|Updates future predictions| C
+```
+
+## Replay pipeline drill-down
+
+```mermaid
+flowchart LR
+    Frame["Retained replay frame"]
+
+    subgraph Camera["Camera stabilization"]
+        Pose["Estimate camera pose from background features"]
+    end
+
+    Frame --> Pose
+    Pose -->|"Frame with attached pose"| Predict["Kalman predicts in image coordinates"]
+    Predict --> Publish["Publish bounding box"]
+
+    Pose --> Pending["Latest pending inference frame"]
+    Pending --> Plan{"Tracking or detector turn?"}
+
+    subgraph Fear["FEAR tracking"]
+        Search["Search around the predicted box"]
+        Score["Return box and confidence"]
+        Search --> Score
+    end
+
+    subgraph Yolo["YOLO recovery"]
+        Crops["Search candidate crops"]
+        Match["Select a detection or report no match"]
+        Crops --> Match
+    end
+
+    Plan -->|"Track or confirm"| Search
+    Plan -->|"Lost and detector turn"| Crops
+    Score --> Commit["Validate measurement and update tracker state"]
+    Match --> Commit
+    Commit -.->|"Accepted measurement updates future predictions"| Predict
+    Commit -.->|"Choose the next inference turn"| Plan
+```
+
+Replay estimates the camera pose before submitting each retained frame. The library also supports a background camera worker for other callers. Kalman projects the stabilized estimate into image coordinates and publishes a result for each submitted frame while inference runs separately.
+
+A selected YOLO detection corrects Kalman and can replace the FEAR search template. FEAR gets the next turn even when YOLO finds no match. Two successive valid FEAR confirmations restore tracking.
+
 ## Library block diagram
 
 ```mermaid
