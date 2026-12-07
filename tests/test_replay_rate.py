@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from examples import video_demo
+from examples import video_debug, video_demo
 from fear_edge_tracker import parameters
 
 
@@ -56,12 +56,16 @@ class ReplayRateTests(unittest.TestCase):
                     patch.object(video_demo.cv2, "VideoCapture"),
                     patch.object(video_demo.cv2, "destroyAllWindows"),
                     patch.object(video_demo, "load_seed", return_value={"frame_id": 0}),
-                    patch.object(video_demo, "ReplayCameraMotion") as prepared,
-                    patch.object(video_demo, "EdgeTracker") as tracker,
+                    patch.object(video_debug, "ReplayCameraMotion") as prepared,
+                    patch.object(video_demo, "TrackerCore") as production,
+                    patch.object(video_debug, "DebugTracker") as debugger,
                     patch.object(video_demo, "replay"),
-                    patch.object(video_demo, "replay_debug"),
+                    patch.object(video_debug, "replay_debug"),
                 ):
                     video_demo.main()
+                tracker = debugger if debug else production
+                other = production if debug else debugger
+                other.assert_not_called()
                 self.assertEqual(tracker.call_args.kwargs["camera_compensation"], compensation)
-                self.assertEqual(tracker.call_args.kwargs["prepared_camera_pose"], debug and compensation)
+                self.assertEqual(tracker.call_args.kwargs.get("prepared_camera_pose", False), debug and compensation)
                 self.assertEqual(prepared.call_count, int(debug and compensation))

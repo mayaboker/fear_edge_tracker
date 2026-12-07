@@ -76,7 +76,7 @@ class EdgeTests(unittest.TestCase):
         setting.start()
         self.addCleanup(setting.stop)
         self.now = 0.
-        self.edge = EdgeTracker(FakeModels, tracker_score=.90, clock=lambda: self.now)
+        self.edge = EdgeTracker(FakeModels, tracker_score=.90, clock=lambda: self.now, diagnostics=True)
         self.addCleanup(self.edge.close)
         self.assertTrue(self.edge.wait_ready(5), self.edge.last_error)
 
@@ -352,6 +352,53 @@ class EdgeTests(unittest.TestCase):
         result = self.submit(4)
         self.assertEqual(result.target_id, first.target_id)
         self.assertEqual(result.measurement_frame, 3)
+
+
+class ProductionDiagnosticsTests(unittest.TestCase):
+    def test_lean_and_detailed_tracking_make_the_same_decisions(self):
+        from fear_edge_tracker.debug.session import DebugTracker
+        from fear_edge_tracker.edge import TrackerCore
+
+        outcomes = []
+        for tracker_cls, detailed in ((TrackerCore, False), (TrackerCore, True), (DebugTracker, True)):
+            with tracker_cls(FakeModels, camera_compensation=False, diagnostics=detailed,
+                             tracker_score=.90) as tracker:
+                self.assertTrue(tracker.wait_ready(5))
+                decisions = []
+                for index, mode in enumerate((0, 3, 9, 9, 0, 0, 0, 0)):
+                    image = np.full((64, 64, 3), mode, dtype=np.uint8)
+                    result = tracker.submit(index, index / 30, image, seed=SEED if index == 0 else None)
+                    self.assertTrue(tracker.wait_idle(5))
+                    detail = tracker.last_decision
+                    decisions.append((result.box, result.status, result.measurement_frame,
+                                      detail["engine"], detail["decision"]))
+                    if detail["engine"] == "detect":
+                        self.assertEqual("candidates" in detail, detailed)
+                outcomes.append(decisions)
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[0], outcomes[2])
+        self.assertEqual([item[-2:] for item in outcomes[0][2:6]], [
+            ("detect", "no_match"), ("detect", "no_match"),
+            ("detect", "detector_correction"), ("track", "confirmation_pending"),
+        ])
+
+    def test_production_skips_publication_serialization_and_motion_diagnostics(self):
+        from fear_edge_tracker.edge import TrackerCore
+
+        frame = np.zeros((64, 64, 3), dtype=np.uint8)
+        with (
+            patch("fear_edge_tracker.edge.publication_record") as serialized,
+            patch("fear_edge_tracker.edge.Estimate.distance_squared") as distance,
+            TrackerCore(FakeModels, camera_compensation=False) as tracker,
+        ):
+            self.assertTrue(tracker.wait_ready(5))
+            tracker.submit(0, 0, frame, seed=SEED)
+            self.assertTrue(tracker.wait_idle(5))
+            tracker.submit(1, 1/30, frame)
+            self.assertTrue(tracker.wait_idle(5))
+            self.assertEqual(tracker.last_decision["decision"], "accepted")
+        serialized.assert_not_called()
+        distance.assert_not_called()
 
 
 if __name__ == "__main__":

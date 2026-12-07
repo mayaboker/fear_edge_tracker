@@ -96,6 +96,16 @@ remote checkout.
 
 Press **Space** to pause or resume, **N** to step, **R** to reselect while paused, and **Q** to quit. Pass `--seed` with a JSON file such as `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}` for reproducible selection. When camera compensation is enabled, normal replay uses the latest pose from the background worker. Debug replay fits the pose before submitting each retained frame. Normal replay paces submissions against the source rate and keeps every retained frame when processing overruns. On an RK3588 deployment with prepared models and Toolkit Lite2, select `--engine rknn`.
 
+### Debug and diagnostics
+
+Normal library tracking keeps compact decision fields and avoids detailed
+candidate and publication records. Pass `diagnostics=True` to `EdgeTracker`
+to inspect detailed decisions without writing a file. Replay with `--log`
+enables detailed records and candidate overlays. Frame-exact replay with
+`--debug` uses a separate debug session and still supports pause-on-loss and
+recovery previews. Existing `EdgeLog`, `submit(debug=True)`, and
+`debug_snapshot()` imports and calls continue to work.
+
 ### FEAR stage timing
 
 Set `FEAR_TRACK_TIMING = True` in `src/fear_edge_tracker/parameters.py` and

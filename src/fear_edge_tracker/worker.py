@@ -4,6 +4,7 @@ import time
 import numpy as np
 from . import parameters as params
 from .motion import map_box, recovery_geometry
+from .telemetry.records import candidate_record
 
 
 @dataclass
@@ -19,6 +20,7 @@ class Job:
     fear_search: object = None
     jump_recovery: bool = False
     recovery_crop_scale: int = 1
+    detailed: bool = True
 
 
 def similarity(a, b):
@@ -83,7 +85,8 @@ def expand_toward_edges(region, primary, edges, width, height):
 def detect(backend, job, templates, appearance, gap):
     frame = job.frame
     regions = recovery_regions(job, include_retry=True)
-    diagnostics, attempted = [], []
+    diagnostics = [] if job.detailed else None
+    attempted = []
     inverse = np.linalg.inv(frame.pose)
     clipped = None
     for region in regions:
@@ -105,35 +108,43 @@ def detect(backend, job, templates, appearance, gap):
             dx, dy, dw, dh = detection.box
             candidate = (dx+x, dy+y, dw, dh)
             rw, rh = job.reference[2:]
-            record = dict(box=candidate, score=detection.score, class_id=detection.class_id,
-                          fallback=fallback, crop_mode=mode)
-            diagnostics.append(record)
+            record = None
+            if diagnostics is not None:
+                record = candidate_record(candidate, detection, fallback, mode)
+                diagnostics.append(record)
             if detection.class_id != frame.class_id:
-                record["reason"] = "class_mismatch"
+                if record is not None:
+                    record["reason"] = "class_mismatch"
                 continue
             edges = clipped_edges(detection.box, crop, job.reference)
             if any(edges):
-                record.update(reason="clipped_candidate", clipped_edges=edges)
+                if record is not None:
+                    record.update(reason="clipped_candidate", clipped_edges=edges)
                 if mode in ("primary", "tracker_jump") and (clipped is None or detection.score > clipped[0]):
                     clipped = (detection.score, edges)
                 continue
             limit = params.RECOVERY_MAX_SIZE_RATIO
             if not (1/limit <= dw/rw <= limit and 1/limit <= dh/rh <= limit
                     and dw*dh >= params.RECOVERY_MIN_AREA_RATIO*rw*rh):
-                record["reason"] = "size_gate_failed"
+                if record is not None:
+                    record["reason"] = "size_gate_failed"
                 continue
             motion = job.estimate.accepts(map_box(candidate, inverse))
-            record.update(motion=bool(motion), width_ratio=dw/rw, height_ratio=dh/rh)
+            if record is not None:
+                record.update(motion=bool(motion), width_ratio=dw/rw, height_ratio=dh/rh)
             if not motion and min(dw/rw, dh/rh) < params.RECOVERY_OFF_MOTION_MIN_DIMENSION_RATIO:
-                record["reason"] = "off_motion_size_gate_failed"
+                if record is not None:
+                    record["reason"] = "off_motion_size_gate_failed"
                 continue
             features = backend.template(frame.image, candidate)
             score = similarity(features, templates[job.trusted_id])
-            record.update(appearance=score, reason="appearance_below_threshold" if score < appearance else "lower_rank")
+            if record is not None:
+                record.update(appearance=score, reason="appearance_below_threshold" if score < appearance else "lower_rank")
             eligible.append((score, motion, detection.score, candidate, features, record))
         verified = sorted((item for item in eligible if item[0] >= appearance),
                           key=lambda item: item[0], reverse=True)
-        info = dict(search_crop=crop, search_crops=attempted, candidates=diagnostics)
+        info = {} if diagnostics is None else dict(search_crop=crop, search_crops=attempted,
+                                                   candidates=diagnostics)
         selected = None
         selection_reason = "selected"
         if verified and (len(verified) == 1 or verified[0][0]-verified[1][0] >= gap):
@@ -146,18 +157,23 @@ def detect(backend, job, templates, appearance, gap):
                 selection_reason = "selected_motion_tiebreak"
         if selected is not None:
             score, _, _, candidate, features, record = selected
-            record["reason"] = selection_reason
+            if record is not None:
+                record["reason"] = selection_reason
             templates[job.id] = features
             return dict(info, box=candidate, appearance=score, template=True, reset=True)
-        if len(verified) > 1:
+        if diagnostics is not None and len(verified) > 1:
             for item in verified:
                 item[-1]["reason"] = "ambiguous_appearance"
         if not verified and not fallback and not job.jump_recovery:
             matches = [item for item in eligible if item[1]]
             if len(matches) == 1 and matches[0][2] >= params.CONFIDENCE_FALLBACK_SCORE:
-                matches[0][-1]["reason"] = "selected_confidence_fallback"
+                if diagnostics is not None:
+                    matches[0][-1]["reason"] = "selected_confidence_fallback"
                 return dict(info, box=matches[0][3], template=False, reset=False)
-    return dict(box=None, candidates=diagnostics, search_crop=attempted[-1]["box"] if attempted else None, search_crops=attempted)
+    if diagnostics is None:
+        return dict(box=None)
+    return dict(box=None, candidates=diagnostics, search_crop=attempted[-1]["box"] if attempted else None,
+                search_crops=attempted)
 
 
 def run_worker(connection, factory, appearance, gap):

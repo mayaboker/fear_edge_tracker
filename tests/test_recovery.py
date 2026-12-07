@@ -10,14 +10,14 @@ from fear_edge_tracker.worker import Job, detect
 
 
 class RecoveryTests(unittest.TestCase):
-    def decide(self, detections, *, motion=lambda box: box[0] >= 60, jump=False):
+    def decide(self, detections, *, motion=lambda box: box[0] >= 60, jump=False, detailed=True):
         estimate = SimpleNamespace(accepts=motion)
         frame = SimpleNamespace(image=np.zeros((100, 140, 3), np.uint8), pose=np.eye(3), class_id=3)
         backend = SimpleNamespace(
             detect=lambda image: detections,
             template=lambda image, box: np.array([.56, .828]) if box[0] >= 60 else np.array([.60, .8]),
         )
-        job = Job(2, frame, "detect", estimate, (60, 35, 27, 16), 1, 1, None, jump_recovery=jump)
+        job = Job(2, frame, "detect", estimate, (60, 35, 27, 16), 1, 1, None, jump_recovery=jump, detailed=detailed)
         crop = dict(box=(0, 0, 140, 100), fallback=False, mode="primary")
         with patch("fear_edge_tracker.worker.recovery_regions", return_value=[crop]):
             return detect(backend, job, {1: np.array([1., 0.])}, .40, .10)
@@ -42,3 +42,13 @@ class RecoveryTests(unittest.TestCase):
         self.assertIsNone(self.decide([car, distractor], motion=lambda box: True)["box"])
         self.assertIsNone(self.decide([Detection(car.box, 3, .65), distractor])["box"])
         self.assertIsNone(self.decide([car, distractor], jump=True)["box"])
+
+    def test_lean_recovery_does_not_construct_candidate_records(self):
+        car = Detection((65, 35, 39, 20), 3, .803)
+        distractor = Detection((20, 35, 24, 10), 3, .453)
+        with patch("fear_edge_tracker.worker.candidate_record") as record:
+            result = self.decide([car, distractor], detailed=False)
+        record.assert_not_called()
+        self.assertEqual(result["box"], car.box)
+        self.assertTrue(result["reset"])
+        self.assertNotIn("candidates", result)

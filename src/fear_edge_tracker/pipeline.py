@@ -17,6 +17,7 @@ class Frame:
     pose: np.ndarray
     pose_frame: int | None
     pose_time: float | None
+    detailed: bool = False
 
 
 class InferenceInbox:
@@ -45,3 +46,21 @@ class InferenceInbox:
 
     def has_work(self, *, initialized):
         return self.seed is not None or (initialized and self.pending is not None)
+
+
+class SubmissionPolicy:
+    """Ordinary submissions can be offered as soon as they are published."""
+
+    detailed = False
+
+    def published(self, tracker, frame, result, status_before):
+        return True
+
+    def committed(self, tracker, frame, status_before, reason):
+        pass
+
+    def reset(self):
+        pass
+
+
+PRODUCTION_SUBMISSION = SubmissionPolicy()
