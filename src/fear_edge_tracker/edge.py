@@ -2,6 +2,7 @@
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from math import hypot, isfinite
 import multiprocessing as mp
@@ -27,6 +28,20 @@ def _sample_fps(samples, now):
     samples.append(now)
     elapsed = samples[-1]-samples[0]
     return (len(samples)-1)/elapsed if elapsed > 0 else None
+
+
+class _Decision(StrEnum):
+    DISCARDED = "discarded"
+    EXPIRED = "expired"
+    SEED_FAILED = "seed_failed"
+    SEEDED = "seeded"
+    NO_MATCH = "no_match"
+    DETECTOR_CORRECTION = "detector_correction"
+    TRACKER_JUMP = "tracker_jump"
+    CONFIRMATION_PENDING = "confirmation_pending"
+    ACCEPTED = "accepted"
+    CONFIRMATION_REJECTED = "confirmation_rejected"
+    LOW_SCORE_OR_INVALID = "low_score_or_invalid"
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,15 +381,15 @@ class TrackerCore:
             self._fear_search_anchor = None
         return self._active
 
-    def _commit(self, job: Job, response: _InferenceResponse) -> str:
+    def _commit(self, job: Job, response: _InferenceResponse) -> _Decision:
         frame = job.frame
         age = self._latest_time-frame.time
         if self._stalled or frame.target != self._target:
-            return "discarded"
+            return _Decision.DISCARDED
         if job.mode is not JobMode.SEED and age > self._history:
             if self._status == Status.LOST and job.mode is JobMode.TRACK:
                 self._lost("expired recovery result")
-            return "expired"
+            return _Decision.EXPIRED
         if response.error is not None:
             self._last_error = response.error
         raw = response.box
@@ -384,13 +399,13 @@ class TrackerCore:
         stabilized = map_box(box, np.linalg.inv(frame.pose)) if box is not None else None
         if job.mode is JobMode.SEED:
             if box is None:
-                return "seed_failed"
+                return _Decision.SEED_FAILED
             self._commit_seed(job, box, stabilized, age)
-            return "seeded"
+            return _Decision.SEEDED
         if job.mode is JobMode.DETECT:
             self._confirmations = 0
             if box is None:
-                return "no_match"
+                return _Decision.NO_MATCH
             self._detector_turn = False
             self._weak_observation = self._weak_hint = None
             self._last_fear_box = None
@@ -399,7 +414,7 @@ class TrackerCore:
             self._measurement = frame.id
             if response.template:
                 self._template = job.id
-            return "detector_correction"
+            return _Decision.DETECTOR_CORRECTION
         return self._commit_track(job, response, box, stabilized, age)
 
     def _commit_seed(self, job, box, stabilized, age):
@@ -445,7 +460,7 @@ class TrackerCore:
         box: Box | None,
         stabilized: Box | None,
         age: float,
-    ) -> str:
+    ) -> _Decision:
         """Decide whether a FEAR search result should correct the Kalman estimate.
 
         Accepted boxes correct the prediction for the searched frame. Rejected
@@ -476,8 +491,8 @@ class TrackerCore:
 
         Returns
         -------
-        The decision label used by replay and telemetry, such as "accepted",
-        "confirmation_pending", or "low_score_or_invalid".
+        An internal decision such as ACCEPTED or CONFIRMATION_PENDING.
+        Replay and telemetry use its string value.
         """
         lost = self._status == Status.LOST
         response.record["score_threshold"] = self._score
@@ -499,7 +514,7 @@ class TrackerCore:
 
         if score_ok and not lost and self._detect_fear_jump(job.frame.time, stabilized, response, detailed=job.detailed):
             response.record["reason"] = "tracker_jump"
-            return "tracker_jump"
+            return _Decision.TRACKER_JUMP
 
         appearance = response.appearance if response.appearance is not None else -1.
         recovery_ok = (age <= self._freshness and appearance >= self._appearance
@@ -521,7 +536,7 @@ class TrackerCore:
             reason = "appearance_below_threshold"
 
         self._reject_track(job, response, reason, stabilized, fear_velocity)
-        return "confirmation_rejected" if score_ok else "low_score_or_invalid"
+        return _Decision.CONFIRMATION_REJECTED if score_ok else _Decision.LOW_SCORE_OR_INVALID
 
     def _reject_track(self, job, response: _InferenceResponse, reason, stabilized, fear_velocity):
         self._rejections += 1
@@ -542,7 +557,7 @@ class TrackerCore:
         else:
             self._set_status(Status.COASTING)
 
-    def _accept_track(self, job, response: _InferenceResponse, box, stabilized):
+    def _accept_track(self, job, response: _InferenceResponse, box, stabilized) -> _Decision:
         lost = self._status == Status.LOST
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
@@ -553,7 +568,7 @@ class TrackerCore:
             self._confirmations += 1
             if self._confirmations < params.CONFIRMATIONS:
                 self._detector_turn = False
-                return "confirmation_pending"
+                return _Decision.CONFIRMATION_PENDING
             # Promote the new search template only after recovery is confirmed.
             self._template = job.id
             self._jump_anchor = None
@@ -566,7 +581,7 @@ class TrackerCore:
         self._set_status(Status.TRACKING)
         if lost:
             logger.info("Tracking recovered for target {} at frame {}", self._target, job.frame.id)
-        return "accepted"
+        return _Decision.ACCEPTED
 
     def drop_pending(self):
         with self._condition:
@@ -623,19 +638,23 @@ class TrackerCore:
                     logger.error("Inference job {} at frame {} ({}) failed: {}",
                                  job.id, job.frame.id, job.mode, response.error)
                 decision = self._commit(job, response)
-                if job.detailed and decision in ("expired", "discarded", "no_match", "confirmation_rejected", "low_score_or_invalid"):
+                reason = value.get("reason", decision.value)
+                if job.detailed and decision in (
+                    _Decision.EXPIRED, _Decision.DISCARDED, _Decision.NO_MATCH,
+                    _Decision.CONFIRMATION_REJECTED, _Decision.LOW_SCORE_OR_INVALID,
+                ):
                     logger.debug("Inference job {} at frame {} ({}): {}", job.id, job.frame.id,
-                                 job.mode, value.get("reason", decision))
+                                 job.mode, reason)
                 frame = job.frame
-                self._submission_policy.committed(self, frame, status_before, value.get("reason", decision))
+                self._submission_policy.committed(self, frame, status_before, reason)
                 detail = dict(job_id=job.id, frame_id=frame.id, target_id=frame.target,
-                              engine=job.mode.value, decision=decision, **value)
+                              engine=job.mode.value, decision=decision.value, **value)
                 if job.detailed:
                     detail.update(pose_frame=frame.pose_frame,
                                   pose_age=None if frame.pose_time is None else frame.time-frame.pose_time)
                 if job.frame.target == self._target:
                     self._last_decision = detail
-                    if job.mode is JobMode.TRACK and decision not in ("expired", "discarded"):
+                    if job.mode is JobMode.TRACK and decision not in (_Decision.EXPIRED, _Decision.DISCARDED):
                         self._last_tracker_decision = detail
                 if self._log is not None:
                     self._emit("inference_finished", job_id=job.id, frame_id=frame.id, duration_ms=elapsed_ms)

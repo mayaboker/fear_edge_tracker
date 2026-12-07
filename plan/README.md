@@ -127,3 +127,5 @@
 - [0063 Inference job mode enum](0063-inference-job-mode-enum.md) — Replace internal job mode strings with a typed enum. Implemented and verified. Commit Pending.
 
 - [0064 Shared inference response type](0064-share-inference-response-type.md) — Use one dataclass through both commit methods. Implemented and verified. Commit Pending.
+
+- [0065 Tracker decision enum](0065-tracker-decision-enum.md) — Replace internal decision literals with typed outcomes. Implemented and verified. Commit Pending.
