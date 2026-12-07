@@ -107,3 +107,5 @@
 - [0053 Radxa replay thread limits](0053-radxa-replay-thread-limits.md) — Set OpenBLAS and OpenMP thread limits in the VS Code task. Implemented and verified. Commit Pending.
 
 - [0054 Radxa thread benchmark example](0054-radxa-thread-benchmark-example.md) — Isolate OpenBLAS and OpenMP effects on FEAR replay timing. Implemented and verified on Radxa. Commit Pending.
+
+- [0055 YOLO automatic replay startup](0055-yolo-auto-start-replay.md) — Search until YOLO finds the requested class, then start FEAR automatically. Implemented and verified. Commit Pending.

@@ -1,5 +1,6 @@
 """Interactive recorded-video tracking and diagnostics."""
 from contextlib import ExitStack
+from itertools import count
 import json
 from math import ceil, isfinite
 from os import getenv
@@ -83,8 +84,12 @@ class ReplayInput:
         if type(self.stride) is not int or self.stride not in (1, 2, 3, 4):
             raise click.ClickException("REPLAY_FRAME_STRIDE must be an integer from 1 to 4")
         self.input_fps = self.source_fps/self.stride
-        self.next_id = (seed["frame_id"] if seed is not None else 0) % self.stride
-        self._position = int(initial_frame is not None)
+        seed_frame = seed["frame_id"] if seed is not None else 0
+        self.next_id = seed_frame % self.stride
+        self._position = 0
+        if initial_frame is not None:
+            self.next_id = seed_frame
+            self._position = seed_frame + 1
         self._initial_frame = initial_frame
 
     def read(self):
@@ -204,43 +209,29 @@ def dashed_box(image, box, color):
             cv2.line(image, (edge_x, y+offset), (edge_x, bottom), color, 2)
 
 
-def choose_replay_seed(capture, directory, engine, class_id, *, title=WINDOW):
-    ok, image = capture.read()
-    if not ok:
-        raise click.ClickException("Could not read the first video frame")
+def find_replay_seed(capture, directory, engine, class_id):
     detector = ModelFactory(directory, engine, graphs=("visdrone",))()
     try:
-        candidates = [item for item in detector.detect(image) if item.class_id == class_id]
+        for frame_id in count():
+            ok, image = capture.read()
+            if not ok:
+                if frame_id == 0:
+                    raise click.ClickException("Could not read the first video frame")
+                raise click.ClickException(f"YOLO found no object of class {class_id} in the video")
+            candidate = detector.find_target(image, class_id)
+            if candidate is not None:
+                logger.info("YOLO selected class {} at frame {} with confidence {:.3f}",
+                            class_id, frame_id, candidate.score)
+                return image, dict(frame_id=frame_id, box=candidate.box, class_id=class_id)
     finally:
         detector.close()
-    candidate = max(candidates, key=lambda item: item.score, default=None)
-    open_window(title)
-    while True:
-        display = image.copy()
-        if candidate is not None:
-            draw_box(display, candidate.box, HANDOFF_COLOR)
-            label(display, f"Class {class_id}  |  Space to confirm  |  R to draw a box  |  Q to quit", (14, 24))
-            if candidate in candidates:
-                label(display, f"YOLO confidence {candidate.score:.3f}", (14, 46))
-        else:
-            label(display, f"YOLO found no class {class_id}  |  R to draw a box  |  Q to quit", (14, 24))
-        cv2.imshow(WINDOW, display)
-        key = cv2.waitKey(30) & 255
-        if key in (ord("q"), 27) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
-            return None
-        if key == ord(" ") and candidate is not None:
-            return image, dict(frame_id=0, box=candidate.box, class_id=class_id)
-        if key == ord("r"):
-            box = cv2.selectROI(WINDOW, image, showCrosshair=True, fromCenter=False)
-            if min(box[2:]) > 0:
-                candidate = Detection(tuple(box), class_id)
 
 
 def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW):
     source = ReplayInput(capture, saved_seed, initial_frame)
     fps = source.source_fps
     pacer = ReplayPacer(source.input_fps)
-    paused, step, reseed = initial_frame is None, False, saved_seed is None
+    paused, step, reseed = saved_seed is None, False, saved_seed is None
     image = result = None
     open_window(title)
     while True:
@@ -327,10 +318,7 @@ def main():
         saved_seed = load_seed(options["seed_path"], class_id)
         initial_frame = None
         if not options["debug"] and saved_seed is None:
-            selection = choose_replay_seed(capture, models, engine, class_id, title=title)
-            if selection is None:
-                return
-            initial_frame, saved_seed = selection
+            initial_frame, saved_seed = find_replay_seed(capture, models, engine, class_id)
         with ExitStack() as stack:
             log = None
             if options["log_path"]:

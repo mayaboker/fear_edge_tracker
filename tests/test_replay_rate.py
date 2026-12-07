@@ -1,10 +1,13 @@
 """Verify replay pacing, frame retention, and camera routing."""
 from pathlib import Path
 import unittest
+
+import click
 from unittest.mock import Mock, patch
 
 from examples import video_debug, video_demo
-from fear_edge_tracker import parameters
+from fear_edge_tracker import Detection, parameters
+from fear_edge_tracker.models import Models
 
 
 class ReplayRateTests(unittest.TestCase):
@@ -27,7 +30,7 @@ class ReplayRateTests(unittest.TestCase):
                 capture.read.return_value = (True, object())
                 tracker = Mock(worker_stalled=False)
                 seed = dict(frame_id=0, class_id=3, box=[0, 0, 5, 5])
-                keys = (ord("n"), -1, ord(" "), -1, ord("q"))
+                keys = (ord(" "), ord("n"), -1, ord(" "), -1, ord("q"))
                 with (
                     patch.object(parameters, "REPLAY_FRAME_STRIDE", stride),
                     patch.object(video_demo, "open_window"),
@@ -41,6 +44,55 @@ class ReplayRateTests(unittest.TestCase):
                 self.assertEqual(tracker.wait_idle.call_count, 3)
                 self.assertEqual(capture.grab.call_count, 3 * (stride - 1))
                 self.assertTrue(all("camera_pose" not in call.kwargs for call in calls))
+
+    def test_detector_picks_best_detection_of_requested_class(self):
+        image = object()
+        other = Detection((0, 0, 10, 10), 2, .99)
+        weaker = Detection((12, 12, 10, 10), 3, .6)
+        stronger = Detection((16, 16, 10, 10), 3, .8)
+        models = Mock()
+        models.detect.return_value = [other, weaker, stronger]
+        self.assertIs(Models.find_target(models, image, 3), stronger)
+        self.assertIsNone(Models.find_target(models, image, 4))
+
+    def test_acquisition_skips_misses_and_replays_from_the_original_frame(self):
+        frames = [object() for _ in range(7)]
+        capture = Mock()
+        capture.get.return_value = 30
+        capture.read.side_effect = ((True, frame) for frame in frames)
+        capture.grab.return_value = True
+        detector = Mock()
+        hit = Detection((16, 16, 10, 10), 3, .8)
+        detector.find_target.side_effect = [None, None, hit]
+        with patch.object(video_demo, "ModelFactory", return_value=lambda: detector) as factory:
+            frame, seed = video_demo.find_replay_seed(capture, Path("models"), "onnx", 3)
+        factory.assert_called_once_with(Path("models"), "onnx", graphs=("visdrone",))
+        self.assertIs(frame, frames[2])
+        self.assertEqual(seed["frame_id"], 2)
+        detector.close.assert_called_once()
+        tracker = Mock(worker_stalled=False)
+        with (
+            patch.object(parameters, "REPLAY_FRAME_STRIDE", 2),
+            patch.object(video_demo, "open_window"),
+            patch.object(video_demo, "show"),
+            patch.object(video_demo.cv2, "waitKey", side_effect=[-1, ord("q")]),
+        ):
+            video_demo.replay(capture, tracker, 3, seed, None, initial_frame=frame)
+        calls = tracker.submit.call_args_list
+        self.assertEqual([call.args[:2] for call in calls], [(2, 2/30), (4, 4/30)])
+        self.assertIs(calls[0].args[2], frame)
+        self.assertEqual(calls[0].kwargs["seed"].box, hit.box)
+        capture.grab.assert_called_once()
+
+    def test_acquisition_reports_eof_and_closes_detector(self):
+        capture = Mock()
+        capture.read.side_effect = [(True, object()), (False, None)]
+        detector = Mock()
+        detector.find_target.return_value = None
+        with patch.object(video_demo, "ModelFactory", return_value=lambda: detector):
+            with self.assertRaisesRegex(click.ClickException, "no object of class 3"):
+                video_demo.find_replay_seed(capture, Path("models"), "onnx", 3)
+        detector.close.assert_called_once()
 
     def test_camera_modes_in_application_entrypoint(self):
         for debug, compensation in ((False, True), (True, True), (False, False), (True, False)):

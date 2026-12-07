@@ -78,7 +78,7 @@ Use `--reexport-visdrone` with `export-onnx` to generate and compare `visdrone-r
 
 ### Interactive replay
 
-From the runtime environment, launch the demo. YOLO proposes the highest-confidence detection of the selected class on frame zero. Press **Space** to confirm it and start playback, or **R** to draw a different box. Replay draws the latest FEAR box in orange with its source frame when its score meets the tracking threshold. The Kalman estimate is red. Playback continues during loss and YOLO recovery.
+From the runtime environment, launch the demo. YOLO searches until it finds the selected class, then starts tracking the highest-confidence match on that frame. Pass a seed to start from a known box, or press **R** while paused to select a different target. Replay draws the latest FEAR box in orange with its source frame when its score meets the tracking threshold. The Kalman estimate is red. Playback continues during loss and YOLO recovery.
 
 ```sh
 uv run --no-sync python examples/video_demo.py data/car1.mp4 --class-id 3 --log car1.jsonl
@@ -210,7 +210,7 @@ Debug Car1 opens fullscreen and starts paused with the first annotated box alrea
 
 Run **FEAR Edge Tracker: Debug Car1 RKNN Simulator** from VS Code's **Tasks: Run Task** menu. The task uses the Toolkit2 simulator from `.venv-models`, starts paused on the annotated Car1 target, and prints its JSON Lines log path. It compiles the RK3588 FP16 graphs from `models/onnx` when the worker starts.
 
-For source-paced playback, run **FEAR Edge Tracker: Replay Car1 RKNN Simulator**. Press **Space** to confirm the first-frame YOLO proposal. Replay keeps submitting at the video cadence while simulator inference catches up and prints a separate replay log path.
+For source-paced playback, run **FEAR Edge Tracker: Replay Car1 RKNN Simulator**. YOLO locates the target and playback starts automatically. Replay keeps submitting at the video cadence while simulator inference catches up and prints a separate replay log path.
 
 Prepare the simulator environment after downloading the Toolkit2 wheel under [Installation](#installation).
 
@@ -238,9 +238,11 @@ measure the workstation. The board backend still uses `models/rknn/`.
 
 ### Radxa hardware replay
 
-From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. The task sets `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python on the board. Press **Space** in the forwarded window to confirm the YOLO selection. Each run prints its remote log path.
+From a local VS Code window with an X display, run **FEAR Edge Tracker: Replay Car1 on Radxa** from **Tasks: Run Task**. The task uses passwordless SSH with X11 forwarding to `radxa@10.0.0.58` and expects the project, Python environment, and RKNN models under `~/projects/fear_edge_tracker` on the board. The task sets `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` before starting Python on the board. The forwarded replay starts automatically after YOLO locates the target. Each run prints its remote log path.
 
 ### Python API
+
+See the [library usage guide](docs/library-usage.md) for a complete frame loop and model loading examples.
 
 Construct a context-managed `EdgeTracker(ModelFactory(Path("models/onnx")))` from a spawn-safe Python entry point. Submit increasing frame IDs and capture timestamps in seconds with `submit(frame_id, capture_time, frame, seed=...)`. Frames are uint8 BGR arrays. Supply `Detection((x, y, width, height), class_id)` on the matching seed frame. Each result reports the estimate, status, source measurement frame and age, position uncertainty, and measured `output_fps` and `kalman_fps` once enough results have been published. If the worker stalls, inspect `last_error`, call `restart_worker()`, then wait for readiness before submitting a fresh seed.
 

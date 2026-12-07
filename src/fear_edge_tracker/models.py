@@ -92,6 +92,11 @@ class Models:
         tensor, mapping = detector_input(image)
         return decode_visdrone(self._run("visdrone", tensor)[0], mapping, image.shape[:2])
 
+    def find_target(self, image, class_id):
+        """Return the highest-confidence detection of this class, if present."""
+        candidates = (item for item in self.detect(image) if item.class_id == class_id)
+        return max(candidates, key=lambda item: item.score, default=None)
+
     def close(self):
         self._runtime.close()
 
