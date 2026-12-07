@@ -17,6 +17,20 @@ flowchart TD
     H -->|Yes| I["Return to tracking"]
 ```
 
+## Where YOLO runs
+
+During recovery, YOLO runs in the **same long-lived inference subprocess as
+FEAR**. The worker loads both models at startup. When the tracker enters
+`lost`, it schedules a YOLO job in the existing process. A miss schedules
+another YOLO job on the next eligible frame, and an accepted detection hands
+the next job back to FEAR for confirmation. The models stay loaded throughout
+recovery and are released when the worker shuts down.
+
+If normal replay starts without a seed, its initial YOLO search runs in the
+replay process before it starts the inference worker.
+
+[Worker lifecycle](../src/fear_edge_tracker/worker.py) · [Initial YOLO search](../examples/video_demo.py)
+
 ## How the worker searches
 
 - **Loss.** A low FEAR score, a jump with an appearance drop, repeated rejected measurements, or an expired measurement can enter `lost`. The next eligible inference frame gets a detector turn. Normal replay can replace pending frames, so inference frame IDs can skip.

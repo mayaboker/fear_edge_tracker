@@ -1,6 +1,8 @@
 """Inference subprocess protocol and recovery candidate selection."""
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from multiprocessing.connection import Connection
 import time
 from typing import Any
 import numpy as np
@@ -254,7 +256,37 @@ def detect(
     return RecoveryResult(box=None, trace=trace)
 
 
-def run_worker(connection, factory, appearance, gap):
+def run_worker(
+    connection: Connection,
+    factory: Callable[[], InferenceBackend],
+    appearance: float,
+    gap: float,
+) -> None:
+    """Run one inference job at a time in the worker subprocess.
+
+    Create the backend in this process and tell the tracker when it is ready.
+    Seed jobs encode the target, track jobs run FEAR search, and detect jobs
+    run YOLO recovery. Cache template features by job ID and retain the
+    templates referenced by the next job. Send a start timestamp and result
+    for each job. Job errors are returned in the result, and worker errors
+    are reported as fatal messages. On exit, release the backend if it
+    exposes a close method and close the worker's pipe.
+
+    Parameters
+    ----------
+    connection
+        The worker's end of the bidirectional pipe. It receives Job objects
+        and sends ready, started, result, or fatal messages to the tracker.
+    factory
+        A zero-argument callable that constructs the inference backend
+        inside the worker process.
+    appearance
+        Minimum cosine similarity to the trusted template for verifying a
+        YOLO recovery candidate.
+    gap
+        Minimum similarity lead over the runner-up needed for an unambiguous
+        YOLO recovery match.
+    """
     backend = None
     try:
         backend = factory()
