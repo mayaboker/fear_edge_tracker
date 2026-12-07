@@ -105,3 +105,5 @@
 - [0052 Radxa FEAR 200 frames](0052-radxa-fear-200-frames.md) — Measure stabilized Kalman-guided FEAR over the first 200 Car1 frames. Implemented and verified on Radxa. Commit Pending.
 
 - [0053 Radxa replay thread limits](0053-radxa-replay-thread-limits.md) — Set OpenBLAS and OpenMP thread limits in the VS Code task. Implemented and verified. Commit Pending.
+
+- [0054 Radxa thread benchmark example](0054-radxa-thread-benchmark-example.md) — Isolate OpenBLAS and OpenMP effects on FEAR replay timing. Implemented and verified on Radxa. Commit Pending.
