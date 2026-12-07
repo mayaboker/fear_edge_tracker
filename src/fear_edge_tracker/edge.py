@@ -30,11 +30,26 @@ def _sample_fps(samples, now):
 
 
 @dataclass(frozen=True, slots=True)
-class _TrackResponse:
+class _InferenceResponse:
+    box: Box | None
     score: float | None
     appearance: float | None
     error: str | None
+    reset: bool | None
+    template: bool | None
     record: dict[str, Any]
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "_InferenceResponse":
+        return cls(
+            box=record["box"],
+            score=record.get("score"),
+            appearance=record.get("appearance"),
+            error=record.get("error"),
+            reset=record.get("reset"),
+            template=record.get("template"),
+            record=record,
+        )
 
 
 class TrackerCore:
@@ -310,7 +325,7 @@ class TrackerCore:
             return (observation(box)[:2]-observation(previous[1])[:2])/elapsed
         return None
 
-    def _remember_weak_hint(self, job, response: _TrackResponse, box):
+    def _remember_weak_hint(self, job, response: _InferenceResponse, box):
         previous, self._weak_observation = self._weak_observation, None
         score = response.score if response.score is not None else 0.
         appearance = response.appearance if response.appearance is not None else -1.
@@ -351,7 +366,7 @@ class TrackerCore:
             self._fear_search_anchor = None
         return self._active
 
-    def _commit(self, job: Job, response: dict[str, Any]) -> str:
+    def _commit(self, job: Job, response: _InferenceResponse) -> str:
         frame = job.frame
         age = self._latest_time-frame.time
         if self._stalled or frame.target != self._target:
@@ -360,9 +375,9 @@ class TrackerCore:
             if self._status == Status.LOST and job.mode is JobMode.TRACK:
                 self._lost("expired recovery result")
             return "expired"
-        if "error" in response:
-            self._last_error = response["error"]
-        raw = response["box"]
+        if response.error is not None:
+            self._last_error = response.error
+        raw = response.box
         box = None
         if raw is not None and len(raw) == 4 and all(isfinite(value) for value in raw):
             box = clip(raw, frame.image.shape[1], frame.image.shape[0])
@@ -379,15 +394,13 @@ class TrackerCore:
             self._detector_turn = False
             self._weak_observation = self._weak_hint = None
             self._last_fear_box = None
-            self._estimate = (Estimate.seed(frame.time, stabilized) if response["reset"]
+            self._estimate = (Estimate.seed(frame.time, stabilized) if response.reset
                               else job.estimate.correct(stabilized))
             self._measurement = frame.id
-            if response["template"]:
+            if response.template:
                 self._template = job.id
             return "detector_correction"
-        track_response = _TrackResponse(score=response.get("score"), appearance=response.get("appearance"),
-                                        error=response.get("error"), record=response)
-        return self._commit_track(job, track_response, box, stabilized, age)
+        return self._commit_track(job, response, box, stabilized, age)
 
     def _commit_seed(self, job, box, stabilized, age):
         self._estimate = Estimate.seed(job.frame.time, stabilized)
@@ -400,7 +413,7 @@ class TrackerCore:
         else:
             logger.info("Started FEAR tracking for target {} at frame {}", self._target, job.frame.id)
 
-    def _detect_fear_jump(self, capture_time, box, response: _TrackResponse, *, detailed):
+    def _detect_fear_jump(self, capture_time, box, response: _InferenceResponse, *, detailed):
         appearance = response.appearance
         if len(self._accepted_fear) < 2 or appearance is None or not isfinite(appearance):
             return False
@@ -428,7 +441,7 @@ class TrackerCore:
     def _commit_track(
         self,
         job: Job,
-        response: _TrackResponse,
+        response: _InferenceResponse,
         box: Box | None,
         stabilized: Box | None,
         age: float,
@@ -510,7 +523,7 @@ class TrackerCore:
         self._reject_track(job, response, reason, stabilized, fear_velocity)
         return "confirmation_rejected" if score_ok else "low_score_or_invalid"
 
-    def _reject_track(self, job, response: _TrackResponse, reason, stabilized, fear_velocity):
+    def _reject_track(self, job, response: _InferenceResponse, reason, stabilized, fear_velocity):
         self._rejections += 1
         lost = self._status == Status.LOST
         if job.detailed:
@@ -529,7 +542,7 @@ class TrackerCore:
         else:
             self._set_status(Status.COASTING)
 
-    def _accept_track(self, job, response: _TrackResponse, box, stabilized):
+    def _accept_track(self, job, response: _InferenceResponse, box, stabilized):
         lost = self._status == Status.LOST
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
@@ -605,10 +618,11 @@ class TrackerCore:
                 if self._log is not None:
                     elapsed_ms = None if self._started is None else (self._clock()-self._started)*1000
                 status_before = self._status
-                if "error" in value:
+                response = _InferenceResponse.from_record(value)
+                if response.error is not None:
                     logger.error("Inference job {} at frame {} ({}) failed: {}",
-                                 job.id, job.frame.id, job.mode, value["error"])
-                decision = self._commit(job, value)
+                                 job.id, job.frame.id, job.mode, response.error)
+                decision = self._commit(job, response)
                 if job.detailed and decision in ("expired", "discarded", "no_match", "confirmation_rejected", "low_score_or_invalid"):
                     logger.debug("Inference job {} at frame {} ({}): {}", job.id, job.frame.id,
                                  job.mode, value.get("reason", decision))
