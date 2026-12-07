@@ -91,3 +91,5 @@
 - [0045 Radxa application timing](0045-radxa-application-timing.md) — Correlate FEAR search, template refresh, and whole-job latency. Complete. Commit Pending.
 
 - [0046 Retry YOLO before FEAR](0046-yolo-retry-before-fear.md) — Stay in detector recovery until YOLO supplies an accepted box. Complete. Commit Pending.
+
+- [0047 Kalman replay rate](0047-kalman-replay-rate.md) — Publish estimates per retained frame using background camera fitting and deadline pacing. Deployed and verified on Radxa. Rate target missed. Commit Pending.

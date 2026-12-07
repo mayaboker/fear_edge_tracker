@@ -35,6 +35,8 @@ REJECTED_COLOR = (160, 160, 160)
 HANDOFF_COLOR = (255, 255, 0)
 MOTION_COLOR = (0, 255, 255)
 UI_POLL_MS = 10
+PAUSED_POLL_MS = 30
+MILLISECONDS_PER_SECOND = 1000
 KALMAN_TRAIL_FRAMES = 60
 
 
@@ -103,6 +105,21 @@ class ReplayInput:
             self._position += 1
         self.next_id += self.stride
         return frame_id, image
+
+
+class ReplayPacer:
+    def __init__(self, input_fps):
+        self._period = 1 / input_fps
+        self._deadline = None
+
+    def reset(self):
+        self._deadline = None
+
+    def wait_ms(self, started, finished):
+        previous = started if self._deadline is None else self._deadline
+        deadline = previous + self._period
+        self._deadline = max(deadline, finished)
+        return max(1, ceil((deadline - finished) * MILLISECONDS_PER_SECOND))
 
 
 def status_line(frame_id, fps, status, reason="", score=None, *, output_fps=None, kalman_fps=None, input_fps=None):
@@ -353,9 +370,10 @@ def choose_replay_seed(capture, directory, engine, class_id, *, title=WINDOW):
                 candidate = Detection(tuple(box), class_id)
 
 
-def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW, camera_motion=None):
+def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, title=WINDOW):
     source = ReplayInput(capture, saved_seed, initial_frame)
     fps = source.source_fps
+    pacer = ReplayPacer(source.input_fps)
     paused, step, reseed = initial_frame is None, False, saved_seed is None
     image = result = None
     open_window(title)
@@ -378,11 +396,9 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, t
                     return
                 seed = Detection(tuple(box), class_id)
                 reseed = False
-            camera_pose = None
-            if camera_motion is not None:
-                box = seed.box if seed is not None else result.box if result is not None else None
-                camera_pose = camera_motion.prepare(frame_id, frame_id/fps, image, box, reseed=seed is not None)
-            result = tracker.submit(frame_id, frame_id/fps, image, seed=seed, camera_pose=camera_pose)
+            if seed is not None:
+                pacer.reset()
+            result = tracker.submit(frame_id, frame_id/fps, image, seed=seed)
             if stepping or seed is not None:
                 tracker.wait_idle()
             step = False
@@ -393,7 +409,9 @@ def replay(capture, tracker, class_id, saved_seed, log, *, initial_frame=None, t
             paused, reseed = True, True
         show(image, result, tracker.last_decision, fps, tracker_decision=tracker.last_tracker_decision,
              input_fps=source.input_fps)
-        delay = 30 if paused else max(1, ceil((1/source.input_fps-(monotonic()-start))*1000))
+        if paused:
+            pacer.reset()
+        delay = PAUSED_POLL_MS if paused else pacer.wait_ms(start, monotonic())
         key = cv2.waitKey(delay) & 255
         if key in (ord("q"), 27):
             return
@@ -450,20 +468,20 @@ def main():
         with ExitStack() as stack:
             log = stack.enter_context(EdgeLog(options["log_path"])) if options["log_path"] else None
             camera_motion = None
-            if options["camera_compensation"]:
+            if options["camera_compensation"] and options["debug"]:
                 camera_motion = ReplayCameraMotion(log.emit if log is not None else lambda *_args, **_fields: None)
             startup = parameters.RKNN_SIM_STARTUP_SECONDS if engine == "rknn-sim" else parameters.STALL_SECONDS
             tracker = stack.enter_context(EdgeTracker(ModelFactory(models, engine), log=log,
                                                       startup_seconds=startup,
                                                       recovery_crop_scale=parameters.REPLAY_FRAME_STRIDE,
-                                                      camera_compensation=False,
+                                                      camera_compensation=options["camera_compensation"],
                                                       prepared_camera_pose=camera_motion is not None))
             if not tracker.wait_ready():
                 raise click.ClickException(tracker.last_error or "Inference worker did not become ready")
             if options["debug"]:
                 replay_debug(capture, tracker, class_id, saved_seed, log, title=title, camera_motion=camera_motion)
             else:
-                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame, title=title, camera_motion=camera_motion)
+                replay(capture, tracker, class_id, saved_seed, log, initial_frame=initial_frame, title=title)
     finally:
         capture.release()
         cv2.destroyAllWindows()
