@@ -1,16 +1,18 @@
 """Frame publication, selection state, and inference supervision."""
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from math import hypot, isfinite
 import multiprocessing as mp
 from threading import Condition, Thread
 from time import monotonic
+from typing import Any
 import numpy as np
 from loguru import logger
 
 from . import parameters as params
-from .motion import Estimate, clip, iou, map_box, observation
+from .motion import Box, Estimate, clip, iou, map_box, observation
 from .pipeline import PRODUCTION_SUBMISSION, Frame, InferenceInbox
 from .telemetry.records import publication_record
 from .types import Detection, InferenceBackend, Status, TrackingResult
@@ -25,6 +27,14 @@ def _sample_fps(samples, now):
     samples.append(now)
     elapsed = samples[-1]-samples[0]
     return (len(samples)-1)/elapsed if elapsed > 0 else None
+
+
+@dataclass(frozen=True, slots=True)
+class _TrackResponse:
+    score: float | None
+    appearance: float | None
+    error: str | None
+    record: dict[str, Any]
 
 
 class TrackerCore:
@@ -300,10 +310,12 @@ class TrackerCore:
             return (observation(box)[:2]-observation(previous[1])[:2])/elapsed
         return None
 
-    def _remember_weak_hint(self, job, response, box):
+    def _remember_weak_hint(self, job, response: _TrackResponse, box):
         previous, self._weak_observation = self._weak_observation, None
-        if (box is None or not params.RECOVERY_WEAK_HINT_SCORE <= response.get("score", 0.) < self._score
-                or response.get("appearance", -1.) < params.RECOVERY_WEAK_HINT_APPEARANCE):
+        score = response.score if response.score is not None else 0.
+        appearance = response.appearance if response.appearance is not None else -1.
+        if (box is None or not params.RECOVERY_WEAK_HINT_SCORE <= score < self._score
+                or appearance < params.RECOVERY_WEAK_HINT_APPEARANCE):
             return
         capture_time = job.frame.time
         self._weak_observation = (capture_time, box)
@@ -315,7 +327,7 @@ class TrackerCore:
         offset = center-job.estimate.state[:2]
         if iou(box, prior_box) >= params.RECOVERY_WEAK_HINT_IOU and travel @ offset > 0:
             self._weak_hint = (capture_time, box)
-            response["recovery_hint_qualified"] = True
+            response.record["recovery_hint_qualified"] = True
 
     def _plan_job(self, frame, job_id):
         """Build a job from committed state without consuming any recovery inputs."""
@@ -373,7 +385,9 @@ class TrackerCore:
             if response["template"]:
                 self._template = job.id
             return "detector_correction"
-        return self._commit_track(job, response, box, stabilized, age)
+        track_response = _TrackResponse(score=response.get("score"), appearance=response.get("appearance"),
+                                        error=response.get("error"), record=response)
+        return self._commit_track(job, track_response, box, stabilized, age)
 
     def _commit_seed(self, job, box, stabilized, age):
         self._estimate = Estimate.seed(job.frame.time, stabilized)
@@ -386,8 +400,8 @@ class TrackerCore:
         else:
             logger.info("Started FEAR tracking for target {} at frame {}", self._target, job.frame.id)
 
-    def _detect_fear_jump(self, capture_time, box, response, *, detailed):
-        appearance = response.get("appearance")
+    def _detect_fear_jump(self, capture_time, box, response: _TrackResponse, *, detailed):
+        appearance = response.appearance
         if len(self._accepted_fear) < 2 or appearance is None or not isfinite(appearance):
             return False
         (older_time, older, _), (previous_time, previous, previous_appearance) = self._accepted_fear
@@ -400,8 +414,10 @@ class TrackerCore:
         distance = float(np.linalg.norm(observation(box)[:2]-expected)/hypot(*previous[2:]))
         drop = float(previous_appearance-appearance)
         if detailed:
-            response.update(jump_distance=distance, jump_distance_threshold=params.FEAR_JUMP_MIN_DISTANCE,
-                            jump_appearance_drop=drop, jump_appearance_drop_threshold=params.FEAR_JUMP_MIN_APPEARANCE_DROP)
+            response.record.update(
+                jump_distance=distance, jump_distance_threshold=params.FEAR_JUMP_MIN_DISTANCE,
+                jump_appearance_drop=drop, jump_appearance_drop_threshold=params.FEAR_JUMP_MIN_APPEARANCE_DROP,
+            )
         if distance < params.FEAR_JUMP_MIN_DISTANCE or drop < params.FEAR_JUMP_MIN_APPEARANCE_DROP:
             return False
         self._jump_anchor = (previous, velocity)
@@ -409,59 +425,126 @@ class TrackerCore:
         self._lost("FEAR jump with appearance drop")
         return True
 
-    def _commit_track(self, job, response, box, stabilized, age):
+    def _commit_track(
+        self,
+        job: Job,
+        response: _TrackResponse,
+        box: Box | None,
+        stabilized: Box | None,
+        age: float,
+    ) -> str:
+        """Decide whether a FEAR search result should correct the Kalman estimate.
+
+        Accepted boxes correct the prediction for the searched frame. Rejected
+        boxes leave the estimate in place and can trigger coasting or YOLO
+        recovery. During recovery, accepted results must also be fresh and
+        pass the appearance and prediction-overlap checks. Tracking resumes
+        after the required confirmations.
+
+        Parameters
+        ----------
+        job
+            The track job, which holds the searched frame, its camera pose,
+            and the Kalman estimate predicted to that frame's capture time.
+        response
+            The typed FEAR score, appearance similarity, and inference error.
+            Diagnostics and rejection reasons are added to its backing worker
+            record for replay and telemetry.
+        box
+            The FEAR box clipped to the searched image, as
+            (x, y, width, height) in pixels, or None if invalid.
+        stabilized
+            The same box mapped into stabilized coordinates using the inverse
+            of the searched frame's camera pose, or None if the box is invalid.
+            Kalman corrections use this box.
+        age
+            Time in seconds from the searched frame's capture timestamp to
+            the latest submitted frame's capture timestamp.
+
+        Returns
+        -------
+        The decision label used by replay and telemetry, such as "accepted",
+        "confirmation_pending", or "low_score_or_invalid".
+        """
         lost = self._status == Status.LOST
-        response["score_threshold"] = self._score
+        response.record["score_threshold"] = self._score
         if job.detailed:
-            response.update(appearance_threshold=self._appearance, freshness_threshold=self._freshness, age=age)
+            response.record.update(appearance_threshold=self._appearance, freshness_threshold=self._freshness, age=age)
+
+        # Even a weak FEAR box can help place the next YOLO search crop.
         self._remember_weak_hint(job, response, stabilized)
         fear_velocity = self._remember_fear_box(job.frame.time, stabilized)
-        score = response.get("score", float("nan"))
+
+        score_ok = box is not None and response.score is not None and response.score >= self._score
         overlap = 0.
         if box is not None and (lost or job.detailed):
+            # Image-space overlap gates recovery. Motion distance is diagnostic.
             overlap = float(iou(box, job.estimate.geometry(job.frame.pose)[0]))
             if job.detailed:
-                response["prediction_iou"] = overlap
-                response["motion_distance"] = job.estimate.distance_squared(stabilized)
-        score_ok = box is not None and score >= self._score
+                response.record["prediction_iou"] = overlap
+                response.record["motion_distance"] = job.estimate.distance_squared(stabilized)
+
         if score_ok and not lost and self._detect_fear_jump(job.frame.time, stabilized, response, detailed=job.detailed):
-            response["reason"] = "tracker_jump"
+            response.record["reason"] = "tracker_jump"
             return "tracker_jump"
-        recovery_ok = (age <= self._freshness and response.get("appearance", -1.) >= self._appearance
+
+        appearance = response.appearance if response.appearance is not None else -1.
+        recovery_ok = (age <= self._freshness and appearance >= self._appearance
                        and overlap >= params.RECOVERY_CONFIRMATION_IOU)
-        if not score_ok or (lost and not recovery_ok):
-            self._rejections += 1
-            if job.detailed:
-                response["rejections"] = self._rejections
-            if lost and job.detailed:
-                response["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
-            reason = (
-                "inference_error" if "error" in response else
-                "invalid_box" if box is None else "low_confidence" if not score_ok else
-                "stale_confirmation" if age > self._freshness else
-                "recovery_iou_low" if overlap < params.RECOVERY_CONFIRMATION_IOU else "appearance_below_threshold"
-            )
-            response["reason"] = reason
-            early_yolo = params.LOW_FEAR_SCORE_TRIGGERS_YOLO and reason == "low_confidence" and isfinite(score)
-            if early_yolo:
-                self._fear_search_anchor = (job.frame.time, stabilized, fear_velocity)
-            if lost or early_yolo or self._rejections >= params.MAX_REJECTIONS:
-                self._lost(reason)
-            else:
-                self._set_status(Status.COASTING)
-            return "confirmation_rejected" if score_ok else "low_score_or_invalid"
+        if score_ok and (not lost or recovery_ok):
+            return self._accept_track(job, response, box, stabilized)
+
+        if response.error is not None:
+            reason = "inference_error"
+        elif box is None:
+            reason = "invalid_box"
+        elif not score_ok:
+            reason = "low_confidence"
+        elif age > self._freshness:
+            reason = "stale_confirmation"
+        elif overlap < params.RECOVERY_CONFIRMATION_IOU:
+            reason = "recovery_iou_low"
+        else:
+            reason = "appearance_below_threshold"
+
+        self._reject_track(job, response, reason, stabilized, fear_velocity)
+        return "confirmation_rejected" if score_ok else "low_score_or_invalid"
+
+    def _reject_track(self, job, response: _TrackResponse, reason, stabilized, fear_velocity):
+        self._rejections += 1
+        lost = self._status == Status.LOST
+        if job.detailed:
+            response.record["rejections"] = self._rejections
+            if lost:
+                response.record["recovery_iou_threshold"] = params.RECOVERY_CONFIRMATION_IOU
+        response.record["reason"] = reason
+        score = response.score
+        early_yolo = (params.LOW_FEAR_SCORE_TRIGGERS_YOLO and reason == "low_confidence"
+                      and score is not None and isfinite(score))
+        if early_yolo:
+            # Preserve the low-score location before the transition schedules YOLO.
+            self._fear_search_anchor = (job.frame.time, stabilized, fear_velocity)
+        if lost or early_yolo or self._rejections >= params.MAX_REJECTIONS:
+            self._lost(reason)
+        else:
+            self._set_status(Status.COASTING)
+
+    def _accept_track(self, job, response: _TrackResponse, box, stabilized):
+        lost = self._status == Status.LOST
         self._estimate = job.estimate.correct(stabilized)
         self._measurement = job.frame.id
         self._rejections = 0
         self._weak_observation = self._weak_hint = None
         if lost:
+            # The first confirmation updates Kalman while the target is still lost.
             self._confirmations += 1
             if self._confirmations < params.CONFIRMATIONS:
                 self._detector_turn = False
                 return "confirmation_pending"
+            # Promote the new search template only after recovery is confirmed.
             self._template = job.id
             self._jump_anchor = None
-        appearance = response.get("appearance")
+        appearance = response.appearance
         if appearance is not None and isfinite(appearance):
             self._accepted_fear = [*self._accepted_fear[-1:], (job.frame.time, stabilized, appearance)]
         else:

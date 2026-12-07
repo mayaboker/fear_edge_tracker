@@ -1,13 +1,17 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from fear_edge_tracker import Detection, EdgeTracker, Status, parameters
+from fear_edge_tracker import Detection, EdgeLog, EdgeTracker, Status, parameters
 from fear_edge_tracker.camera import ReplayCameraMotion
 
 SEED = Detection((12, 12, 8, 8), 3)
+FEAR_ERROR_MODE = 15
 
 
 class FakeModels:
@@ -32,6 +36,8 @@ class FakeModels:
             return (x+.75*w, y, w, h), .99
         if mode == 11:
             return None, .99
+        if mode == FEAR_ERROR_MODE:
+            raise RuntimeError("test FEAR failure")
         return prediction, .99
 
     def detect(self, image):
@@ -381,6 +387,38 @@ class ProductionDiagnosticsTests(unittest.TestCase):
             ("detect", "no_match"), ("detect", "no_match"),
             ("detect", "detector_correction"), ("track", "confirmation_pending"),
         ])
+
+    def test_typed_track_response_preserves_decision_and_log_fields(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "replay.jsonl"
+            decisions = []
+            with EdgeLog(path) as log, EdgeTracker(FakeModels, camera_compensation=False, log=log) as tracker:
+                self.assertTrue(tracker.wait_ready(5))
+                for index, mode in enumerate((0, 0, 11, FEAR_ERROR_MODE)):
+                    image = np.full((64, 64, 3), mode, dtype=np.uint8)
+                    tracker.submit(index, index / 30, image, seed=SEED if index == 0 else None)
+                    self.assertTrue(tracker.wait_idle(5))
+                    decisions.append(tracker.last_decision)
+                self.assertEqual(tracker.last_error, "RuntimeError: test FEAR failure")
+
+            _, accepted, invalid, failed = decisions
+            self.assertEqual(accepted["decision"], "accepted")
+            self.assertEqual(accepted["score"], .99)
+            self.assertAlmostEqual(accepted["appearance"], 1.)
+            self.assertEqual(accepted["prediction_iou"], 1.)
+            self.assertEqual(invalid["reason"], "invalid_box")
+            self.assertEqual(invalid["rejections"], 1)
+            self.assertEqual(failed["reason"], "inference_error")
+            self.assertEqual(failed["rejections"], 2)
+            self.assertNotIn("score", failed)
+            self.assertNotIn("appearance", failed)
+
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            logged = [row for row in rows if row["event"] == "measurement_decision"]
+            self.assertEqual(len(logged), len(decisions))
+            for detail, row in zip(decisions, logged, strict=True):
+                expected = json.loads(json.dumps(detail))
+                self.assertEqual({key: row[key] for key in expected}, expected)
 
     def test_production_skips_publication_serialization_and_motion_diagnostics(self):
         from fear_edge_tracker.edge import TrackerCore

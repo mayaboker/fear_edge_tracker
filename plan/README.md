@@ -113,3 +113,11 @@
 - [0056 Frame-aligned replay camera poses](0056-restore-frame-aligned-replay-poses.md) — Fit camera motion before publishing each replay frame. Implemented and verified. Commit Pending.
 
 - [0057 Replay startup log lines](0057-replay-search-tracking-logs.md) — Show the transition from YOLO search to FEAR tracking. Implemented and verified. Commit Pending.
+
+- [0058 Document FEAR result commitment](0058-document-commit-track.md) — Explain acceptance, recovery, and `_commit_track()` inputs. Implemented and verified. Commit Pending.
+
+- [0059 Clarify FEAR commitment flow](0059-refactor-track-commit-flow.md) — Separate acceptance and rejection state updates. Implemented and verified. Commit Pending.
+
+- [0060 Type FEAR result commitment](0060-type-commit-track.md) — Annotate the inputs and return type of `_commit_track()`. Implemented and verified. Commit Pending.
+
+- [0061 Type the track response](0061-track-response-dataclass.md) — Give only the FEAR commit response a typed dataclass. Implemented and verified. Commit Pending.
