@@ -83,3 +83,5 @@
 - [0041 Tracker status enum](0041-tracker-status-enum.md) — Publish and use documented tracker status members. Implemented and verified. Commit Pending.
 
 - [0042 Separate inference engines](0042-separate-inference-engines.md) — Isolate runtime ownership and measure FEAR stages. Implemented. Commit Pending.
+
+- [0043 Headless FEAR performance benchmark](0043-fear-performance-benchmark.md) — Record comparable FEAR stage timing across engines and hardware. Implemented. Commit Pending.

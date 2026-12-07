@@ -173,6 +173,12 @@ DEFAULT_ENGINE = "onnx"
 # Enable per-frame FEAR tracking stage durations in nanoseconds in structured replay telemetry.
 FEAR_TRACK_TIMING = False
 
+# Number of search frames discarded after the first cold search in the headless benchmark.
+FEAR_BENCHMARK_WARMUP_FRAMES = 10
+
+# Maximum number of warm search frames measured in the headless benchmark.
+FEAR_BENCHMARK_MAX_FRAMES = 300
+
 # Allow the host simulator to compile its three RK3588 graphs before the worker is ready.
 RKNN_SIM_STARTUP_SECONDS = 60.
 

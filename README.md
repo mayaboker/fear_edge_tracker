@@ -102,10 +102,37 @@ Set `FEAR_TRACK_TIMING = True` in `src/fear_edge_tracker/parameters.py` and
 start replay with `--log` and a new output path. Each completed FEAR track
 record has a `fear_timing` object in the `measurement_decision` event. It
 contains the engine name and integer durations in nanoseconds
-(`preprocess_ns`, `inference_ns`, `postprocess_ns`, and `track_total_ns`).
+(`preprocess_ns`, `inference_ns`, `runtime_call_ns`, `postprocess_ns`, and
+`track_total_ns`).
 Inference includes runtime input binding and finite-output validation.
 These timings cover the search graph. Template generation and worker
 scheduling are outside the timing window.
+
+### Headless FEAR benchmark
+
+Run this on each machine with the same video and seed JSON. For the Car1
+example, save `{"frame_id": 0, "box": [623, 476, 69, 89], "class_id": 3}`
+as `car1-seed.json`.
+
+```sh
+uv run --no-sync python scripts/benchmark_fear.py data/car1.mp4 car1-seed.json \
+  onnx models/onnx workstation-cpu car1-onnx.jsonl
+```
+
+On the board, use `rknn models/rknn` and a board-specific hardware label and
+output name. For host simulation, use `rknn-sim models/onnx` in the Toolkit2
+environment. The output path must be new. Each run records the hardware label,
+runtime version, model hashes, and video hash. Startup, template generation,
+and the first search are recorded separately. By default the benchmark then
+discards 10 warm-up searches and measures up to 300 warm searches.
+
+Before comparing summary median and p95, match the video SHA-256, seed box, and
+frame indices in the `search` records. Check model hashes to identify which
+artifacts were compared. `runtime_call_ns` measures the host-observed runtime
+call. `inference_ns` also includes input binding and output validation. The
+benchmark uses the same search box on every frame and records the predicted
+box and score. Use annotated ground truth and a full tracker run to evaluate
+end-to-end tracking accuracy.
 
 ### Frame-exact debugging
 

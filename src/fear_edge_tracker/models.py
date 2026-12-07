@@ -18,8 +18,8 @@ class ModelFactory:
     engine: str = params.DEFAULT_ENGINE
     graphs: tuple[str, ...] = params.GRAPHS
 
-    def __call__(self):
-        return Models(self.directory, self.engine, graphs=self.graphs)
+    def __call__(self, *, track_timing=None):
+        return Models(self.directory, self.engine, graphs=self.graphs, track_timing=track_timing)
 
     @staticmethod
     def _open_engine(directory, engine, graphs):
@@ -39,13 +39,25 @@ class ModelFactory:
 
 
 class Models:
-    def __init__(self, directory, engine, *, graphs=params.GRAPHS):
-        self._runtime = ModelFactory._open_engine(Path(directory), engine, graphs)
+    def __init__(self, directory, engine, *, graphs=params.GRAPHS, track_timing=None):
+        self._directory = Path(directory)
+        self._graphs = tuple(graphs)
+        self._runtime = ModelFactory._open_engine(self._directory, engine, self._graphs)
+        self._track_timing = track_timing
         self.engine = engine
         self.last_track_timing = None
 
-    def _run(self, graph, *inputs):
-        values = self._runtime.run(graph, *inputs)
+    @property
+    def runtime_distribution(self):
+        return self._runtime.runtime_distribution
+
+    @property
+    def artifact_paths(self):
+        suffix = self._runtime.artifact_suffix
+        return {graph: self._directory / f"{graph}.{suffix}" for graph in self._graphs}
+
+    def _run(self, graph, *inputs, timing=None):
+        values = self._runtime.run(graph, *inputs, timing=timing)
         if values is None or any(not np.isfinite(value).all() for value in values):
             raise RuntimeError(f"{graph} produced invalid output")
         return values
@@ -56,16 +68,18 @@ class Models:
 
     def track(self, image, prediction, template):
         self.last_track_timing = None
-        timing_enabled = params.FEAR_TRACK_TIMING
+        timing_enabled = params.FEAR_TRACK_TIMING if self._track_timing is None else self._track_timing
+        timing = {} if timing_enabled else None
         started = perf_counter_ns() if timing_enabled else 0
         tensor, geometry = fear_crop(image, prediction, params.SEARCH_SIZE, params.SEARCH_CONTEXT)
         preprocessed = perf_counter_ns() if timing_enabled else 0
-        outputs = self._run("fear_search", tensor, template)
+        outputs = self._run("fear_search", tensor, template, timing=timing)
         inferred = perf_counter_ns() if timing_enabled else 0
         result = decode_fear(*outputs, geometry)
-        if timing_enabled:
+        if timing is not None:
             finished = perf_counter_ns()
             self.last_track_timing = dict(
+                **timing,
                 engine=self.engine,
                 preprocess_ns=preprocessed-started,
                 inference_ns=inferred-preprocessed,
